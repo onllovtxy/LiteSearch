@@ -106,98 +106,9 @@ fun AppBackgroundCanvas(
                 } else {
                     drawRect(color = Color(customTheme.bgStartColor))
                 }
-
-                if (uiStyle == UiStylePreset.LIQUID_GLASS) {
-                    // Subtle optical light blooms for rich lens refraction
-                    val accent = Color(customTheme.accentColor)
-                    val endColor = Color(customTheme.bgEndColor)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(accent.copy(alpha = if (isDarkCanvas) 0.28f else 0.18f), Color.Transparent),
-                            center = Offset(w * 0.2f, h * 0.22f),
-                            radius = w * 0.72f
-                        ),
-                        center = Offset(w * 0.2f, h * 0.22f),
-                        radius = w * 0.72f
-                    )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(endColor.copy(alpha = if (isDarkCanvas) 0.30f else 0.28f), Color.Transparent),
-                            center = Offset(w * 0.84f, h * 0.74f),
-                            radius = w * 0.78f
-                        ),
-                        center = Offset(w * 0.84f, h * 0.74f),
-                        radius = w * 0.78f
-                    )
-                }
             }
             AppThemePreset.MINIMAL -> {
-                if (uiStyle == UiStylePreset.LIQUID_GLASS) {
-                    if (isDarkCanvas) {
-                        drawRect(
-                            brush = Brush.linearGradient(
-                                colors = listOf(Color(0xFF0A0D16), Color(0xFF121828), Color(0xFF0D111C)),
-                                start = Offset(0f, 0f),
-                                end = Offset(w, h)
-                            )
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color(0xFF2563EB).copy(alpha = 0.26f), Color.Transparent),
-                                center = Offset(w * 0.18f, h * 0.20f),
-                                radius = w * 0.75f
-                            ),
-                            center = Offset(w * 0.18f, h * 0.20f),
-                            radius = w * 0.75f
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color(0xFF7C3AED).copy(alpha = 0.22f), Color.Transparent),
-                                center = Offset(w * 0.85f, h * 0.72f),
-                                radius = w * 0.80f
-                            ),
-                            center = Offset(w * 0.85f, h * 0.72f),
-                            radius = w * 0.80f
-                        )
-                    } else {
-                        drawRect(
-                            brush = Brush.linearGradient(
-                                colors = listOf(Color(0xFFEEF3FA), Color(0xFFF6F4FB), Color(0xFFEDF5F8)),
-                                start = Offset(0f, 0f),
-                                end = Offset(w, h)
-                            )
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color(0xFF60A5FA).copy(alpha = 0.24f), Color.Transparent),
-                                center = Offset(w * 0.18f, h * 0.22f),
-                                radius = w * 0.72f
-                            ),
-                            center = Offset(w * 0.18f, h * 0.22f),
-                            radius = w * 0.72f
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color(0xFFC084FC).copy(alpha = 0.20f), Color.Transparent),
-                                center = Offset(w * 0.85f, h * 0.70f),
-                                radius = w * 0.76f
-                            ),
-                            center = Offset(w * 0.85f, h * 0.70f),
-                            radius = w * 0.76f
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color(0xFF38BDF8).copy(alpha = 0.16f), Color.Transparent),
-                                center = Offset(w * 0.45f, h * 0.88f),
-                                radius = w * 0.65f
-                            ),
-                            center = Offset(w * 0.45f, h * 0.88f),
-                            radius = w * 0.65f
-                        )
-                    }
-                } else {
-                    drawRect(color = defaultBg)
-                }
+                drawRect(color = defaultBg)
             }
         }
     }
@@ -235,9 +146,9 @@ fun AdaptiveSurface(
 
     if (visual.uiStyle == UiStylePreset.LIQUID_GLASS && backdrop != null) {
         val surfaceOverlay = if (visual.isDarkCanvas) {
-            Color(0xFF181B24).copy(alpha = 0.42f)
+            Color(0xFF1A1D26).copy(alpha = 0.46f)
         } else {
-            Color(0xFFFFFFFF).copy(alpha = 0.46f)
+            Color(0xFFFFFFFF).copy(alpha = 0.56f)
         }
 
         val clickMod = when {
