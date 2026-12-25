@@ -89,8 +89,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.litesearch.app.data.AppStrings
 import com.litesearch.app.data.CustomMcpEngine
 import com.litesearch.app.data.CustomWebEngine
+import com.litesearch.app.data.LocalAppStrings
 import com.litesearch.app.data.MergedSearchResult
 import com.litesearch.app.data.ProviderRunState
 import com.litesearch.app.data.SearchProvider
@@ -99,8 +101,12 @@ import com.litesearch.app.data.WebSearchEngine
 import kotlinx.coroutines.launch
 
 @Composable
-fun SearchScreen(viewModel: SearchViewModel) {
+fun SearchScreen(
+    viewModel: SearchViewModel,
+    appVersion: String
+) {
     val state by viewModel.uiState.collectAsState()
+    val s = LocalAppStrings.current
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -122,7 +128,7 @@ fun SearchScreen(viewModel: SearchViewModel) {
     val copyUrl: (String) -> Unit = { url ->
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("URL", url))
-        scope.launch { snackbarHostState.showSnackbar("已复制") }
+        scope.launch { snackbarHostState.showSnackbar(s.copied) }
     }
 
     val browserUrl = state.activeBrowserUrl
@@ -134,6 +140,37 @@ fun SearchScreen(viewModel: SearchViewModel) {
                 onOpenExternal = openExternal
             )
         }
+        return
+    }
+
+    if (state.settingsRoute != SettingsRoute.NONE) {
+        SettingsScreen(
+            route = state.settingsRoute,
+            appVersion = appVersion,
+            language = state.language,
+            themePreset = state.themePreset,
+            uiStyle = state.uiStyle,
+            configs = state.providerConfigs,
+            customMcpEngines = state.customMcpEngines,
+            customWebEngines = state.customWebEngines,
+            testStates = state.testStates,
+            editorState = state.editorState,
+            onNavigate = viewModel::openSettings,
+            onBack = viewModel::navigateSettingsBack,
+            onSelectLanguage = viewModel::setLanguage,
+            onSelectThemePreset = viewModel::setThemePreset,
+            onSelectUiStyle = viewModel::setUiStyle,
+            onOpenEditor = viewModel::openEditor,
+            onCloseEditor = viewModel::closeEditor,
+            onSaveBuiltIn = viewModel::saveBuiltInProviderConfig,
+            onTestBuiltIn = viewModel::testBuiltInProvider,
+            onSaveCustomWeb = viewModel::saveCustomWebEngine,
+            onDeleteCustomWeb = viewModel::deleteCustomWebEngine,
+            onSaveCustomMcp = viewModel::saveCustomMcpEngine,
+            onDeleteCustomMcp = viewModel::deleteCustomMcpEngine,
+            onTestCustomMcp = viewModel::testCustomMcp,
+            onOpenUrl = viewModel::openInAppUrl
+        )
         return
     }
 
@@ -180,7 +217,7 @@ fun SearchScreen(viewModel: SearchViewModel) {
                     onOpenSettings = {
                         focusManager.clearFocus()
                         keyboard?.hide()
-                        viewModel.openProvidersSheet()
+                        viewModel.openSettings(SettingsRoute.MAIN)
                     }
                 )
             } else {
@@ -212,43 +249,19 @@ fun SearchScreen(viewModel: SearchViewModel) {
                                 val engine = state.customMcpEngines.firstOrNull { it.id == target.id }
                                 viewModel.openEditor(ProviderEditorState.CustomMcp(engine))
                             }
-                            else -> viewModel.openProvidersSheet()
+                            else -> viewModel.openSettings(SettingsRoute.ENGINES)
                         }
                     },
                     onOpenSettings = {
                         focusManager.clearFocus()
                         keyboard?.hide()
-                        viewModel.openProvidersSheet()
+                        viewModel.openSettings(SettingsRoute.MAIN)
                     },
                     onOpenUrl = openInApp,
                     onCopyUrl = copyUrl
                 )
             }
         }
-    }
-
-    if (state.showProvidersSheet) {
-        ProvidersSheet(
-            configs = state.providerConfigs,
-            customMcpEngines = state.customMcpEngines,
-            customWebEngines = state.customWebEngines,
-            testStates = state.testStates,
-            editorState = state.editorState,
-            onDismiss = viewModel::closeProvidersSheet,
-            onOpenEditor = viewModel::openEditor,
-            onCloseEditor = viewModel::closeEditor,
-            onSaveBuiltIn = viewModel::saveBuiltInProviderConfig,
-            onTestBuiltIn = viewModel::testBuiltInProvider,
-            onSaveCustomWeb = viewModel::saveCustomWebEngine,
-            onDeleteCustomWeb = viewModel::deleteCustomWebEngine,
-            onSaveCustomMcp = viewModel::saveCustomMcpEngine,
-            onDeleteCustomMcp = viewModel::deleteCustomMcpEngine,
-            onTestCustomMcp = viewModel::testCustomMcp,
-            onOpenUrl = { url ->
-                viewModel.closeProvidersSheet()
-                viewModel.openInAppUrl(url)
-            }
-        )
     }
 }
 
@@ -343,10 +356,11 @@ private fun HomeSearchLayout(
             }
         }
 
+        val s = LocalAppStrings.current
         SearchInputBar(
             value = state.queryInput,
             selectedTarget = state.selectedTarget,
-            placeholder = if (state.selectedTarget == SearchTarget.AllMcp) "搜索" else state.targetLabel(state.selectedTarget),
+            placeholder = if (state.selectedTarget == SearchTarget.AllMcp) s.searchPlaceholder else localizedTargetLabel(state, state.selectedTarget, s),
             customMcpEngines = state.customMcpEngines,
             customWebEngines = state.customWebEngines,
             onValueChange = onQueryChange,
@@ -426,11 +440,12 @@ private fun ResultsSearchLayout(
 
             Spacer(modifier = Modifier.width(2.dp))
 
+            val s = LocalAppStrings.current
             SearchInputBar(
                 modifier = Modifier.weight(1f),
                 value = state.queryInput,
                 selectedTarget = state.selectedTarget,
-                placeholder = if (state.selectedTarget == SearchTarget.AllMcp) "搜索" else state.targetLabel(state.selectedTarget),
+                placeholder = if (state.selectedTarget == SearchTarget.AllMcp) s.searchPlaceholder else localizedTargetLabel(state, state.selectedTarget, s),
                 customMcpEngines = state.customMcpEngines,
                 customWebEngines = state.customWebEngines,
                 onValueChange = onQueryChange,
@@ -535,7 +550,7 @@ private fun ResultsSearchLayout(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = "无结果",
+                                    text = LocalAppStrings.current.noResults,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -786,6 +801,7 @@ private fun EnginePickerMenu(
     onDismiss: () -> Unit,
     onSelect: (SearchTarget) -> Unit
 ) {
+    val s = LocalAppStrings.current
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
@@ -794,7 +810,7 @@ private fun EnginePickerMenu(
     ) {
         EngineMenuRow(
             target = SearchTarget.AllMcp,
-            label = "聚合",
+            label = s.aggregate,
             selected = selectedTarget == SearchTarget.AllMcp,
             onClick = { onSelect(SearchTarget.AllMcp) }
         )
@@ -825,9 +841,14 @@ private fun EnginePickerMenu(
 
         WebSearchEngine.entries.forEach { engine ->
             val t = SearchTarget.BuiltInWeb(engine)
+            val engineLabel = when (engine) {
+                WebSearchEngine.BAIDU -> s.baidu
+                WebSearchEngine.GOOGLE -> s.google
+                WebSearchEngine.BING -> s.bing
+            }
             EngineMenuRow(
                 target = t,
-                label = engine.displayName,
+                label = engineLabel,
                 selected = selectedTarget == t,
                 onClick = { onSelect(t) }
             )
@@ -842,6 +863,18 @@ private fun EnginePickerMenu(
             )
         }
     }
+}
+
+private fun localizedTargetLabel(state: SearchUiState, target: SearchTarget, s: AppStrings): String = when (target) {
+    SearchTarget.AllMcp -> s.aggregate
+    is SearchTarget.BuiltInMcp -> target.provider.shortName
+    is SearchTarget.CustomMcp -> state.customMcpEngines.firstOrNull { it.id == target.id }?.name ?: s.mcpTab
+    is SearchTarget.BuiltInWeb -> when (target.engine) {
+        WebSearchEngine.BAIDU -> s.baidu
+        WebSearchEngine.GOOGLE -> s.google
+        WebSearchEngine.BING -> s.bing
+    }
+    is SearchTarget.CustomWeb -> state.customWebEngines.firstOrNull { it.id == target.id }?.name ?: s.webTab
 }
 
 @Composable

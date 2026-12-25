@@ -3,6 +3,8 @@ package com.litesearch.app.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.litesearch.app.data.AppLanguage
+import com.litesearch.app.data.AppThemePreset
 import com.litesearch.app.data.CustomMcpEngine
 import com.litesearch.app.data.CustomWebEngine
 import com.litesearch.app.data.MergedSearchResult
@@ -14,6 +16,7 @@ import com.litesearch.app.data.SearchProvider
 import com.litesearch.app.data.SearchResult
 import com.litesearch.app.data.SearchTarget
 import com.litesearch.app.data.SettingsStore
+import com.litesearch.app.data.UiStylePreset
 import com.litesearch.app.mcp.McpException
 import com.litesearch.app.mcp.McpHttpClient
 import com.litesearch.app.mcp.ProviderKeyRequiredException
@@ -45,8 +48,11 @@ data class SearchUiState(
     val sourceStates: Map<String, ProviderRunState> = emptyMap(),
     val testStates: Map<String, ProviderTestState> = emptyMap(),
     val history: List<String> = emptyList(),
+    val language: AppLanguage = AppLanguage.SYSTEM,
+    val themePreset: AppThemePreset = AppThemePreset.MINIMAL,
+    val uiStyle: UiStylePreset = UiStylePreset.NATIVE,
     val activeBrowserUrl: String? = null,
-    val showProvidersSheet: Boolean = false,
+    val settingsRoute: SettingsRoute = SettingsRoute.NONE,
     val editorState: ProviderEditorState = ProviderEditorState.None
 ) {
     val isSearching: Boolean
@@ -114,7 +120,10 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
             providerConfigs = store.loadProviderConfigs(),
             customMcpEngines = customMcps,
             customWebEngines = customWebs,
-            history = store.loadHistory()
+            history = store.loadHistory(),
+            language = store.loadLanguage(),
+            themePreset = store.loadThemePreset(),
+            uiStyle = store.loadUiStyle()
         )
     }
 
@@ -357,16 +366,42 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(history = updated) }
     }
 
-    fun openProvidersSheet() {
-        _uiState.update { it.copy(showProvidersSheet = true) }
+    fun setLanguage(language: AppLanguage) {
+        store.saveLanguage(language)
+        _uiState.update { it.copy(language = language) }
     }
 
-    fun closeProvidersSheet() {
-        _uiState.update { it.copy(showProvidersSheet = false, editorState = ProviderEditorState.None) }
+    fun setThemePreset(preset: AppThemePreset) {
+        store.saveThemePreset(preset)
+        _uiState.update { it.copy(themePreset = preset) }
+    }
+
+    fun setUiStyle(style: UiStylePreset) {
+        store.saveUiStyle(style)
+        _uiState.update { it.copy(uiStyle = style) }
+    }
+
+    fun openSettings(route: SettingsRoute = SettingsRoute.MAIN) {
+        _uiState.update { it.copy(settingsRoute = route) }
+    }
+
+    fun navigateSettingsBack() {
+        _uiState.update { current ->
+            when (current.settingsRoute) {
+                SettingsRoute.ENGINES, SettingsRoute.ABOUT -> current.copy(
+                    settingsRoute = SettingsRoute.MAIN,
+                    editorState = ProviderEditorState.None
+                )
+                else -> current.copy(
+                    settingsRoute = SettingsRoute.NONE,
+                    editorState = ProviderEditorState.None
+                )
+            }
+        }
     }
 
     fun openEditor(editor: ProviderEditorState) {
-        _uiState.update { it.copy(showProvidersSheet = true, editorState = editor) }
+        _uiState.update { it.copy(settingsRoute = SettingsRoute.ENGINES, editorState = editor) }
     }
 
     fun closeEditor() {

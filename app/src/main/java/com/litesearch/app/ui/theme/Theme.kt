@@ -10,6 +10,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.litesearch.app.data.AppThemePreset
+import com.litesearch.app.data.UiStylePreset
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF16171A),
@@ -78,11 +80,16 @@ private val MinimalTypography = Typography(
 
 @Composable
 fun LiteSearchTheme(
+    themePreset: AppThemePreset = AppThemePreset.MINIMAL,
+    uiStyle: UiStylePreset = UiStylePreset.NATIVE,
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
+    val colorScheme = when (themePreset) {
+        AppThemePreset.MINIMAL -> if (darkTheme) DarkColors else LightColors
+    }
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
+        colorScheme = colorScheme,
         typography = MinimalTypography,
         content = content
     )

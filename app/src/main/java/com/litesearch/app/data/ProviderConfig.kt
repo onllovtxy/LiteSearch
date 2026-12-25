@@ -217,4 +217,22 @@ class SettingsStore(context: Context) {
     fun saveSelectedTarget(target: SearchTarget) {
         prefs.edit().putString("selected_target", target.key).apply()
     }
+
+    fun loadLanguage(): AppLanguage = AppLanguage.fromId(prefs.getString("app_language", null))
+
+    fun saveLanguage(language: AppLanguage) {
+        prefs.edit().putString("app_language", language.id).apply()
+    }
+
+    fun loadThemePreset(): AppThemePreset = AppThemePreset.fromId(prefs.getString("app_theme_preset", null))
+
+    fun saveThemePreset(preset: AppThemePreset) {
+        prefs.edit().putString("app_theme_preset", preset.id).apply()
+    }
+
+    fun loadUiStyle(): UiStylePreset = UiStylePreset.fromId(prefs.getString("app_ui_style", null))
+
+    fun saveUiStyle(style: UiStylePreset) {
+        prefs.edit().putString("app_ui_style", style.id).apply()
+    }
 }

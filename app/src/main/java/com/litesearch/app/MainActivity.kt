@@ -7,6 +7,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import com.litesearch.app.data.LocalAppStrings
+import com.litesearch.app.data.resolveAppStrings
 import com.litesearch.app.ui.SearchScreen
 import com.litesearch.app.ui.SearchViewModel
 import com.litesearch.app.ui.theme.LiteSearchTheme
@@ -20,9 +25,24 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         handleIncomingIntent(intent)
 
+        val appVersion = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        }.getOrNull().orEmpty().ifBlank { "1.0.4" }
+
         setContent {
-            LiteSearchTheme {
-                SearchScreen(viewModel = viewModel)
+            val state by viewModel.uiState.collectAsState()
+            val strings = resolveAppStrings(state.language)
+
+            LiteSearchTheme(
+                themePreset = state.themePreset,
+                uiStyle = state.uiStyle
+            ) {
+                CompositionLocalProvider(LocalAppStrings provides strings) {
+                    SearchScreen(
+                        viewModel = viewModel,
+                        appVersion = appVersion
+                    )
+                }
             }
         }
     }
