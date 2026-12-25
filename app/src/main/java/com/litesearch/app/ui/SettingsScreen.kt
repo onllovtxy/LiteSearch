@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import com.litesearch.app.data.AppLanguage
 import com.litesearch.app.data.AppThemePreset
 import com.litesearch.app.data.CustomMcpEngine
+import com.litesearch.app.data.CustomThemeConfig
 import com.litesearch.app.data.CustomWebEngine
 import com.litesearch.app.data.LocalAppStrings
 import com.litesearch.app.data.ProviderConfig
@@ -75,6 +76,7 @@ enum class SettingsRoute {
     NONE,
     MAIN,
     ENGINES,
+    CUSTOM_THEME,
     ABOUT
 }
 
@@ -84,6 +86,7 @@ fun SettingsScreen(
     appVersion: String,
     language: AppLanguage,
     themePreset: AppThemePreset,
+    customTheme: CustomThemeConfig,
     uiStyle: UiStylePreset,
     configs: Map<SearchProvider, ProviderConfig>,
     customMcpEngines: List<CustomMcpEngine>,
@@ -94,6 +97,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectThemePreset: (AppThemePreset) -> Unit,
+    onUpdateCustomTheme: (CustomThemeConfig) -> Unit,
     onSelectUiStyle: (UiStylePreset) -> Unit,
     onOpenEditor: (ProviderEditorState) -> Unit,
     onCloseEditor: () -> Unit,
@@ -114,10 +118,7 @@ fun SettingsScreen(
 
     val s = LocalAppStrings.current
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
-    ) {
+    AppBackdropContainer(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -145,6 +146,7 @@ fun SettingsScreen(
                     text = when (route) {
                         SettingsRoute.MAIN -> s.settings
                         SettingsRoute.ENGINES -> s.searchEngines
+                        SettingsRoute.CUSTOM_THEME -> s.themeCustom
                         SettingsRoute.ABOUT -> s.about
                         SettingsRoute.NONE -> ""
                     },
@@ -186,6 +188,12 @@ fun SettingsScreen(
                         onOpenEditor = onOpenEditor
                     )
                 }
+                SettingsRoute.CUSTOM_THEME -> {
+                    CustomThemeContent(
+                        config = customTheme,
+                        onUpdate = onUpdateCustomTheme
+                    )
+                }
                 SettingsRoute.ABOUT -> {
                     AboutContent(
                         appVersion = appVersion,
@@ -218,12 +226,16 @@ fun SettingsScreen(
         SingleChoiceDialog(
             title = s.theme,
             options = listOf(
-                AppThemePreset.MINIMAL to s.themeMinimal
+                AppThemePreset.MINIMAL to s.themeMinimal,
+                AppThemePreset.CUSTOM to s.themeCustom
             ),
             selected = themePreset,
-            onSelect = {
-                onSelectThemePreset(it)
+            onSelect = { chosen ->
+                onSelectThemePreset(chosen)
                 showThemeDialog = false
+                if (chosen == AppThemePreset.CUSTOM) {
+                    onNavigate(SettingsRoute.CUSTOM_THEME)
+                }
             },
             onDismiss = { showThemeDialog = false }
         )
@@ -233,7 +245,8 @@ fun SettingsScreen(
         SingleChoiceDialog(
             title = s.uiStyle,
             options = listOf(
-                UiStylePreset.NATIVE to s.uiNative
+                UiStylePreset.NATIVE to s.uiNative,
+                UiStylePreset.LIQUID_GLASS to s.uiLiquidGlass
             ),
             selected = uiStyle,
             onSelect = {
@@ -314,9 +327,11 @@ private fun SettingsMainContent(
     }
     val themeLabel = when (themePreset) {
         AppThemePreset.MINIMAL -> s.themeMinimal
+        AppThemePreset.CUSTOM -> s.themeCustom
     }
     val uiLabel = when (uiStyle) {
         UiStylePreset.NATIVE -> s.uiNative
+        UiStylePreset.LIQUID_GLASS -> s.uiLiquidGlass
     }
 
     Column(
@@ -566,10 +581,11 @@ private fun AboutContent(
 private fun SettingsGroupCard(
     content: @Composable () -> Unit
 ) {
-    Surface(
+    AdaptiveSurface(
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        blurRadius = 12.dp,
+        refractionHeight = 10.dp,
+        refractionAmount = 18.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {

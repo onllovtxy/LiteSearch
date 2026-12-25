@@ -235,4 +235,29 @@ class SettingsStore(context: Context) {
     fun saveUiStyle(style: UiStylePreset) {
         prefs.edit().putString("app_ui_style", style.id).apply()
     }
+
+    fun loadCustomTheme(): CustomThemeConfig {
+        val raw = prefs.getString("custom_theme_config", null) ?: return CustomThemeConfig()
+        return runCatching {
+            val obj = JSONObject(raw)
+            CustomThemeConfig(
+                accentColor = obj.optLong("accentColor", 0xFF2563EB),
+                useGradient = obj.optBoolean("useGradient", true),
+                bgStartColor = obj.optLong("bgStartColor", 0xFFDCEBFF),
+                bgEndColor = obj.optLong("bgEndColor", 0xFFF5E6FF),
+                gradientAngle = obj.optDouble("gradientAngle", 135.0).toFloat()
+            )
+        }.getOrDefault(CustomThemeConfig())
+    }
+
+    fun saveCustomTheme(config: CustomThemeConfig) {
+        val obj = JSONObject().apply {
+            put("accentColor", config.accentColor)
+            put("useGradient", config.useGradient)
+            put("bgStartColor", config.bgStartColor)
+            put("bgEndColor", config.bgEndColor)
+            put("gradientAngle", config.gradientAngle.toDouble())
+        }
+        prefs.edit().putString("custom_theme_config", obj.toString()).apply()
+    }
 }

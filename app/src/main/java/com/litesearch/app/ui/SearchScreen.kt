@@ -149,6 +149,7 @@ fun SearchScreen(
             appVersion = appVersion,
             language = state.language,
             themePreset = state.themePreset,
+            customTheme = state.customTheme,
             uiStyle = state.uiStyle,
             configs = state.providerConfigs,
             customMcpEngines = state.customMcpEngines,
@@ -159,6 +160,7 @@ fun SearchScreen(
             onBack = viewModel::navigateSettingsBack,
             onSelectLanguage = viewModel::setLanguage,
             onSelectThemePreset = viewModel::setThemePreset,
+            onUpdateCustomTheme = viewModel::updateCustomTheme,
             onSelectUiStyle = viewModel::setUiStyle,
             onOpenEditor = viewModel::openEditor,
             onCloseEditor = viewModel::closeEditor,
@@ -182,16 +184,17 @@ fun SearchScreen(
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = {
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.navigationBarsPadding()
-            )
-        }
-    ) { innerPadding ->
+    AppBackdropContainer(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.navigationBarsPadding()
+                )
+            }
+        ) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -263,6 +266,7 @@ fun SearchScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -321,15 +325,18 @@ private fun HomeSearchLayout(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp),
+                .padding(top = 8.dp),
             horizontalArrangement = Arrangement.End
         ) {
-            IconButton(onClick = onOpenSettings) {
+            LiquidCircleButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.size(40.dp)
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.Tune,
                     contentDescription = null,
-                    modifier = Modifier.size(21.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.78f)
                 )
             }
         }
@@ -594,11 +601,12 @@ private fun HistoryDropdownList(
     onRemove: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    AdaptiveSurface(
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 2.dp,
+        blurRadius = 14.dp,
+        refractionHeight = 10.dp,
+        refractionAmount = 20.dp,
+        nativeElevation = 2.dp,
         modifier = modifier
             .fillMaxWidth()
             .heightIn(max = 280.dp)
@@ -673,11 +681,14 @@ private fun SearchInputBar(
     var showEngineMenu by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
 
-    Surface(
+    AdaptiveSurface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        blurRadius = 10.dp,
+        refractionHeight = 12.dp,
+        refractionAmount = 24.dp,
+        chromaticAberration = true,
+        nativeBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Row(
             modifier = Modifier
@@ -772,20 +783,18 @@ private fun SearchInputBar(
 
             if (!compact) {
                 Spacer(modifier = Modifier.width(2.dp))
-                Surface(
+                LiquidCircleButton(
                     onClick = onSubmit,
-                    shape = CircleShape,
-                    color = if (value.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                    tint = if (value.isNotBlank()) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                    nativeColor = if (value.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.size(34.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = if (value.isNotBlank()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = if (value.isNotBlank()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -913,7 +922,6 @@ private fun EngineMenuRow(
     )
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ResultCard(
     item: MergedSearchResult,
@@ -921,17 +929,14 @@ private fun ResultCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    Surface(
+    AdaptiveSurface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
-            )
+        blurRadius = 10.dp,
+        refractionHeight = 10.dp,
+        refractionAmount = 18.dp,
+        onClick = onClick,
+        onLongClick = onLongClick,
+        modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
@@ -1006,10 +1011,11 @@ private fun TargetErrorCard(
     onRetry: () -> Unit,
     onConfigure: () -> Unit
 ) {
-    Surface(
+    AdaptiveSurface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        blurRadius = 10.dp,
+        refractionHeight = 10.dp,
+        refractionAmount = 18.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(

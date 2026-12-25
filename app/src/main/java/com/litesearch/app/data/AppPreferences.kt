@@ -15,7 +15,8 @@ enum class AppLanguage(val id: String) {
 }
 
 enum class AppThemePreset(val id: String) {
-    MINIMAL("minimal");
+    MINIMAL("minimal"),
+    CUSTOM("custom");
 
     companion object {
         fun fromId(raw: String?): AppThemePreset =
@@ -24,11 +25,67 @@ enum class AppThemePreset(val id: String) {
 }
 
 enum class UiStylePreset(val id: String) {
-    NATIVE("native");
+    NATIVE("native"),
+    LIQUID_GLASS("liquid_glass");
 
     companion object {
         fun fromId(raw: String?): UiStylePreset =
             entries.firstOrNull { it.id == raw } ?: NATIVE
+    }
+}
+
+data class CustomThemeConfig(
+    val accentColor: Long = 0xFF2563EB,
+    val useGradient: Boolean = true,
+    val bgStartColor: Long = 0xFFDCEBFF,
+    val bgEndColor: Long = 0xFFF5E6FF,
+    val gradientAngle: Float = 135f
+) {
+    companion object {
+        val Presets: List<Pair<String, CustomThemeConfig>> = listOf(
+            "晨雾" to CustomThemeConfig(
+                accentColor = 0xFF2563EB,
+                useGradient = true,
+                bgStartColor = 0xFFD6E8FF,
+                bgEndColor = 0xFFF3E4FF,
+                gradientAngle = 135f
+            ),
+            "极光" to CustomThemeConfig(
+                accentColor = 0xFF0D9488,
+                useGradient = true,
+                bgStartColor = 0xFFCFFAFE,
+                bgEndColor = 0xFFD9F99D,
+                gradientAngle = 145f
+            ),
+            "暮樱" to CustomThemeConfig(
+                accentColor = 0xFFDB2777,
+                useGradient = true,
+                bgStartColor = 0xFFFFE4EC,
+                bgEndColor = 0xFFFFEDD5,
+                gradientAngle = 125f
+            ),
+            "深海" to CustomThemeConfig(
+                accentColor = 0xFF38BDF8,
+                useGradient = true,
+                bgStartColor = 0xFF0B132B,
+                bgEndColor = 0xFF1D3557,
+                gradientAngle = 145f
+            ),
+            "曜紫" to CustomThemeConfig(
+                accentColor = 0xFFA78BFA,
+                useGradient = true,
+                bgStartColor = 0xFF16112B,
+                bgEndColor = 0xFF3B1D5A,
+                gradientAngle = 135f
+            ),
+            "暖砂" to CustomThemeConfig(
+                accentColor = 0xFFB45309,
+                useGradient = false,
+                bgStartColor = 0xFFF6F1E7,
+                bgEndColor = 0xFFF6F1E7,
+                gradientAngle = 135f
+            )
+        )
     }
 }
 
@@ -47,7 +104,16 @@ data class AppStrings(
     val langZh: String,
     val langEn: String,
     val themeMinimal: String,
+    val themeCustom: String,
     val uiNative: String,
+    val uiLiquidGlass: String,
+    val solidColor: String,
+    val gradientColor: String,
+    val accentColor: String,
+    val backgroundColor: String,
+    val startColor: String,
+    val endColor: String,
+    val angle: String,
     val version: String,
     val repository: String,
     val webTab: String,
@@ -85,7 +151,16 @@ private val ZhStrings = AppStrings(
     langZh = "简体中文",
     langEn = "English",
     themeMinimal = "极简",
+    themeCustom = "自定义",
     uiNative = "原生",
+    uiLiquidGlass = "液态玻璃",
+    solidColor = "纯色",
+    gradientColor = "渐变",
+    accentColor = "强调色",
+    backgroundColor = "背景色",
+    startColor = "起始色",
+    endColor = "结束色",
+    angle = "角度",
     version = "版本",
     repository = "项目地址",
     webTab = "网页",
@@ -123,7 +198,16 @@ private val EnStrings = AppStrings(
     langZh = "简体中文",
     langEn = "English",
     themeMinimal = "Minimal",
+    themeCustom = "Custom",
     uiNative = "Native",
+    uiLiquidGlass = "Liquid Glass",
+    solidColor = "Solid",
+    gradientColor = "Gradient",
+    accentColor = "Accent",
+    backgroundColor = "Background",
+    startColor = "Start",
+    endColor = "End",
+    angle = "Angle",
     version = "Version",
     repository = "Repository",
     webTab = "Web",

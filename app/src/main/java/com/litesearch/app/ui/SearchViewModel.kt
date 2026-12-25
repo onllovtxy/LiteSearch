@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.litesearch.app.data.AppLanguage
 import com.litesearch.app.data.AppThemePreset
 import com.litesearch.app.data.CustomMcpEngine
+import com.litesearch.app.data.CustomThemeConfig
 import com.litesearch.app.data.CustomWebEngine
 import com.litesearch.app.data.MergedSearchResult
 import com.litesearch.app.data.ProviderConfig
@@ -50,6 +51,7 @@ data class SearchUiState(
     val history: List<String> = emptyList(),
     val language: AppLanguage = AppLanguage.SYSTEM,
     val themePreset: AppThemePreset = AppThemePreset.MINIMAL,
+    val customTheme: CustomThemeConfig = CustomThemeConfig(),
     val uiStyle: UiStylePreset = UiStylePreset.NATIVE,
     val activeBrowserUrl: String? = null,
     val settingsRoute: SettingsRoute = SettingsRoute.NONE,
@@ -123,6 +125,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
             history = store.loadHistory(),
             language = store.loadLanguage(),
             themePreset = store.loadThemePreset(),
+            customTheme = store.loadCustomTheme(),
             uiStyle = store.loadUiStyle()
         )
     }
@@ -376,6 +379,12 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(themePreset = preset) }
     }
 
+    fun updateCustomTheme(config: CustomThemeConfig) {
+        store.saveCustomTheme(config)
+        store.saveThemePreset(AppThemePreset.CUSTOM)
+        _uiState.update { it.copy(customTheme = config, themePreset = AppThemePreset.CUSTOM) }
+    }
+
     fun setUiStyle(style: UiStylePreset) {
         store.saveUiStyle(style)
         _uiState.update { it.copy(uiStyle = style) }
@@ -388,7 +397,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
     fun navigateSettingsBack() {
         _uiState.update { current ->
             when (current.settingsRoute) {
-                SettingsRoute.ENGINES, SettingsRoute.ABOUT -> current.copy(
+                SettingsRoute.ENGINES, SettingsRoute.ABOUT, SettingsRoute.CUSTOM_THEME -> current.copy(
                     settingsRoute = SettingsRoute.MAIN,
                     editorState = ProviderEditorState.None
                 )
