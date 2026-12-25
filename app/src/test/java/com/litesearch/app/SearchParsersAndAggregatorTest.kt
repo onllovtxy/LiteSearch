@@ -3,6 +3,7 @@ package com.litesearch.app
 import com.litesearch.app.data.ResultAggregator
 import com.litesearch.app.data.SearchProvider
 import com.litesearch.app.data.SearchResult
+import com.litesearch.app.data.WebSearchEngine
 import com.litesearch.app.mcp.SearchAdapters
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -91,5 +92,12 @@ request_id: 0ab6ab5ca650401baf3a7b585962b675
         assertEquals("Shared Docs Full Title", merged[0].title)
         assertEquals("Detailed snippet about Compose", merged[0].snippet)
         assertEquals("2026-01-05", merged[0].publishedDate)
+    }
+
+    @Test
+    fun webEnginesBuildEncodedUrls() {
+        assertEquals("https://www.baidu.com/s?wd=LiteSearch+%E6%B5%8B%E8%AF%95", WebSearchEngine.BAIDU.buildSearchUrl("LiteSearch 测试"))
+        assertEquals("https://www.google.com/search?q=kotlin+compose", WebSearchEngine.GOOGLE.buildSearchUrl("kotlin compose"))
+        assertEquals("https://www.bing.com/search?q=mcp+search", WebSearchEngine.BING.buildSearchUrl("mcp search"))
     }
 }

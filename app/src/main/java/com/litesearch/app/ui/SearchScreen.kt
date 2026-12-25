@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -39,12 +40,16 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -58,14 +63,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -86,19 +95,41 @@ fun SearchScreen(viewModel: SearchViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    val openUrl: (String) -> Unit = { url ->
+    val openExternal: (String) -> Unit = { url ->
         runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-            context.startActivity(intent)
-        }.onFailure {
-            scope.launch { snackbarHostState.showSnackbar("无法打开链接") }
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         }
+    }
+
+    val openInApp: (String) -> Unit = { url ->
+        keyboard?.hide()
+        viewModel.openInAppUrl(url)
     }
 
     val copyUrl: (String) -> Unit = { url ->
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("URL", url))
-        scope.launch { snackbarHostState.showSnackbar("已复制链接") }
+        scope.launch { snackbarHostState.showSnackbar("已复制") }
+    }
+
+    // In-App WebView overlay takes full screen when active
+    val browserUrl = state.activeBrowserUrl
+    if (browserUrl != null) {
+        androidx.compose.runtime.key(browserUrl) {
+            InAppBrowserScreen(
+                url = browserUrl,
+                onClose = viewModel::closeInAppBrowser,
+                onOpenExternal = openExternal
+            )
+        }
+        return
+    }
+
+    if (state.submittedQuery.isNotEmpty()) {
+        BackHandler {
+            keyboard?.hide()
+            viewModel.clearToHome()
+        }
     }
 
     Scaffold(
@@ -149,7 +180,7 @@ fun SearchScreen(viewModel: SearchViewModel) {
                     onRetryProvider = viewModel::retryProvider,
                     onConfigureProvider = viewModel::openProviderConfig,
                     onOpenSettings = viewModel::openProvidersSheet,
-                    onOpenUrl = openUrl,
+                    onOpenUrl = openInApp,
                     onCopyUrl = copyUrl
                 )
             }
@@ -167,7 +198,10 @@ fun SearchScreen(viewModel: SearchViewModel) {
             onSaveConfig = viewModel::saveProviderConfig,
             onTestProvider = viewModel::testProvider,
             onTestAll = viewModel::testAllProviders,
-            onOpenUrl = openUrl
+            onOpenUrl = { url ->
+                viewModel.closeProvidersSheet()
+                viewModel.openInAppUrl(url)
+            }
         )
     }
 }
@@ -189,141 +223,89 @@ private fun HomeSearchLayout(
             .navigationBarsPadding()
             .padding(horizontal = 20.dp)
     ) {
-        // Minimal top bar
+        // Minimal icon-only top right settings trigger
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 8.dp),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(top = 6.dp),
+            horizontalArrangement = Arrangement.End
         ) {
-            Surface(
-                onClick = onOpenSettings,
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = "Search Providers",
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "${state.enabledProviders.size} 引擎",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            IconButton(onClick = onOpenSettings) {
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = null,
+                    modifier = Modifier.size(21.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
-        Spacer(modifier = Modifier.weight(0.9f))
+        // Push search bar halfway further down into lower-third thumb zone (~72%)
+        Spacer(modifier = Modifier.weight(2.2f))
 
-        // Clean minimalist wordmark
-        Column(
+        Box(
             modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
+            contentAlignment = Alignment.Center
         ) {
             Text(
                 text = "LiteSearch",
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onBackground
             )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "Exa · Firecrawl · AnySearch · Keenable",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
 
-        Spacer(modifier = Modifier.height(28.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
-        // Pill search bar
         SearchInputBar(
             value = state.queryInput,
+            selectedScope = state.selectedScope,
             onValueChange = onQueryChange,
             onSubmit = onSubmit,
-            placeholder = "搜索任何内容…",
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            onSelectScope = onSelectScope,
+            compact = false
         )
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Scope selector row
-        ScopeChipRow(
-            selectedScope = state.selectedScope,
-            providerStates = emptyMap(),
-            allMergedCount = null,
-            showCounts = false,
-            onSelectScope = onSelectScope
-        )
-
-        // Recent history (only shown if non-empty)
         if (state.history.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(26.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "最近",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                TextButton(
-                    onClick = onClearHistory,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                ) {
-                    Text(
-                        text = "清空",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 state.history.forEach { item ->
                     Surface(
                         onClick = { onHistoryClick(item) },
                         shape = RoundedCornerShape(50),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Text(
                             text = item,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
+                }
+                IconButton(
+                    onClick = onClearHistory,
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(15.dp)
+                    )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.weight(1.3f))
+        Spacer(modifier = Modifier.weight(0.75f))
     }
 }
 
@@ -341,57 +323,49 @@ private fun ResultsSearchLayout(
     onCopyUrl: (String) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        // Sticky minimal top bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            IconButton(
+                onClick = onBackHome,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(2.dp))
+
             SearchInputBar(
                 modifier = Modifier.weight(1f),
                 value = state.queryInput,
+                selectedScope = state.selectedScope,
                 onValueChange = onQueryChange,
                 onSubmit = onSubmit,
-                placeholder = "搜索…",
-                compact = true,
-                leadingIcon = {
-                    IconButton(
-                        onClick = onBackHome,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "返回",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                }
+                onSelectScope = onSelectScope,
+                compact = true
             )
-            IconButton(onClick = onOpenSettings) {
+
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.size(38.dp)
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.Tune,
-                    contentDescription = "Search Providers",
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
 
-        // Engine filter pills with live counts / loading indicators
-        ScopeChipRow(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
-            selectedScope = state.selectedScope,
-            providerStates = state.providerStates,
-            allMergedCount = state.allMergedCount,
-            showCounts = true,
-            onSelectScope = onSelectScope
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // Subtle indeterminate progress hairline while streaming results
         AnimatedVisibility(
             visible = state.isSearching,
             enter = fadeIn(),
@@ -415,12 +389,11 @@ private fun ResultsSearchLayout(
             contentPadding = PaddingValues(
                 start = 14.dp,
                 end = 14.dp,
-                top = 8.dp,
+                top = 6.dp,
                 bottom = 28.dp
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Single provider error banner
             if (selectedProvider != null && selectedState is ProviderRunState.Error) {
                 item(key = "single_error_${selectedProvider.id}") {
                     ProviderErrorCard(
@@ -433,49 +406,6 @@ private fun ResultsSearchLayout(
                 }
             }
 
-            // Aggregated summary + subtle key prompt if some engine failed while others succeeded
-            if (selectedProvider == null) {
-                val failedCount = state.providerStates.values.count { it is ProviderRunState.Error }
-                val doneCount = state.providerStates.values.count { it is ProviderRunState.Success }
-                val activeCount = state.providerStates.values.count { it !is ProviderRunState.Idle }
-                if (visibleResults.isNotEmpty() || (!state.isSearching && failedCount > 0)) {
-                    item(key = "summary_row") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = buildString {
-                                    append("${visibleResults.size} 条结果")
-                                    if (activeCount > 0) append(" · $doneCount/$activeCount 引擎")
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            val keyMissingProviders = state.providerStates.entries
-                                .filter { (it.value as? ProviderRunState.Error)?.needsKey == true }
-                                .map { it.key }
-                            if (keyMissingProviders.isNotEmpty()) {
-                                TextButton(
-                                    onClick = { onConfigureProvider(keyMissingProviders.first()) },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                                ) {
-                                    Text(
-                                        text = "${keyMissingProviders.first().shortName} 需配置 Key",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = providerAccentColor(keyMissingProviders.first())
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Search results
             items(
                 items = visibleResults,
                 key = { "${state.selectedScope.name}_${it.canonicalUrl}" }
@@ -488,29 +418,20 @@ private fun ResultsSearchLayout(
                 )
             }
 
-            // Loading skeleton / empty state
             if (visibleResults.isEmpty()) {
                 if (state.isSearching) {
                     item(key = "loading_center") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 64.dp),
+                                .padding(top = 72.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(26.dp),
-                                    strokeWidth = 2.4.dp,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Text(
-                                    text = "正在通过 MCP 检索…",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                strokeWidth = 2.2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                 } else if (selectedState !is ProviderRunState.Error) {
@@ -518,11 +439,11 @@ private fun ResultsSearchLayout(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 64.dp),
+                                .padding(top = 72.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "未找到相关结果",
+                                text = "无结果",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -536,16 +457,20 @@ private fun ResultsSearchLayout(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SearchInputBar(
     value: String,
+    selectedScope: SearchScope,
     onValueChange: (String) -> Unit,
     onSubmit: () -> Unit,
-    placeholder: String,
-    modifier: Modifier = Modifier,
-    compact: Boolean = false,
-    leadingIcon: @Composable () -> Unit
+    onSelectScope: (SearchScope) -> Unit,
+    compact: Boolean,
+    modifier: Modifier = Modifier
 ) {
+    var showEngineMenu by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(50),
@@ -556,24 +481,58 @@ private fun SearchInputBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                    start = if (compact) 8.dp else 16.dp,
+                    start = if (compact) 8.dp else 10.dp,
                     end = 8.dp,
-                    top = if (compact) 5.dp else 8.dp,
-                    bottom = if (compact) 5.dp else 8.dp
+                    top = if (compact) 5.dp else 7.dp,
+                    bottom = if (compact) 5.dp else 7.dp
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            leadingIcon()
-            Spacer(modifier = Modifier.width(8.dp))
+            // Left search / engine button: LONG PRESS to choose engine (MCP + Baidu/Google/Bing)
+            Box {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            onClick = {
+                                if (value.isNotBlank()) onSubmit()
+                            },
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showEngineMenu = true
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ScopeAvatar(
+                        scope = selectedScope,
+                        size = 24.dp
+                    )
+                }
+
+                EnginePickerMenu(
+                    expanded = showEngineMenu,
+                    selectedScope = selectedScope,
+                    onDismiss = { showEngineMenu = false },
+                    onSelect = { chosen ->
+                        showEngineMenu = false
+                        onSelectScope(chosen)
+                    }
+                )
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
             Box(
                 modifier = Modifier.weight(1f),
                 contentAlignment = Alignment.CenterStart
             ) {
                 if (value.isEmpty()) {
                     Text(
-                        text = placeholder,
+                        text = if (selectedScope == SearchScope.ALL) "搜索" else selectedScope.label,
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                         maxLines = 1
                     )
                 }
@@ -591,6 +550,7 @@ private fun SearchInputBar(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+
             if (value.isNotEmpty()) {
                 IconButton(
                     onClick = { onValueChange("") },
@@ -598,12 +558,13 @@ private fun SearchInputBar(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "清除",
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(17.dp)
                     )
                 }
             }
+
             if (!compact) {
                 Spacer(modifier = Modifier.width(2.dp))
                 Surface(
@@ -615,7 +576,7 @@ private fun SearchInputBar(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.Search,
-                            contentDescription = "搜索",
+                            contentDescription = null,
                             tint = if (value.isNotBlank()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
@@ -627,104 +588,86 @@ private fun SearchInputBar(
 }
 
 @Composable
-private fun ScopeChipRow(
+private fun EnginePickerMenu(
+    expanded: Boolean,
     selectedScope: SearchScope,
-    providerStates: Map<SearchProvider, ProviderRunState>,
-    allMergedCount: Int?,
-    showCounts: Boolean,
-    onSelectScope: (SearchScope) -> Unit,
-    modifier: Modifier = Modifier
+    onDismiss: () -> Unit,
+    onSelect: (SearchScope) -> Unit
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        ScopeChip(
-            label = if (showCounts && allMergedCount != null && allMergedCount > 0) "全部 $allMergedCount" else "全部",
-            selected = selectedScope == SearchScope.ALL,
-            loading = showCounts && providerStates.values.any { it is ProviderRunState.Loading },
-            hasWarning = false,
-            accentDotColor = null,
-            onClick = { onSelectScope(SearchScope.ALL) }
-        )
+    val mcpScopes = listOf(
+        SearchScope.ALL,
+        SearchScope.EXA,
+        SearchScope.FIRECRAWL,
+        SearchScope.ANYSEARCH,
+        SearchScope.KEENABLE
+    )
+    val webScopes = listOf(
+        SearchScope.BAIDU,
+        SearchScope.GOOGLE,
+        SearchScope.BING
+    )
 
-        SearchProvider.entries.forEach { provider ->
-            val scope = SearchScope.fromProvider(provider)
-            val runState = providerStates[provider]
-            val count = (runState as? ProviderRunState.Success)?.results?.size
-            val label = if (showCounts && count != null) "${provider.shortName} $count" else provider.shortName
-            ScopeChip(
-                label = label,
-                selected = selectedScope == scope,
-                loading = showCounts && runState is ProviderRunState.Loading,
-                hasWarning = showCounts && runState is ProviderRunState.Error,
-                accentDotColor = providerAccentColor(provider),
-                onClick = { onSelectScope(scope) }
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(16.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        mcpScopes.forEach { scope ->
+            EngineMenuRow(
+                scope = scope,
+                selected = scope == selectedScope,
+                onClick = { onSelect(scope) }
+            )
+        }
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant
+        )
+        webScopes.forEach { scope ->
+            EngineMenuRow(
+                scope = scope,
+                selected = scope == selectedScope,
+                onClick = { onSelect(scope) }
             )
         }
     }
 }
 
 @Composable
-private fun ScopeChip(
-    label: String,
+private fun EngineMenuRow(
+    scope: SearchScope,
     selected: Boolean,
-    loading: Boolean,
-    hasWarning: Boolean,
-    accentDotColor: Color?,
     onClick: () -> Unit
 ) {
-    val bgColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
-    val contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-    val border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        color = bgColor,
-        border = border
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            when {
-                loading -> {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(11.dp),
-                        strokeWidth = 1.6.dp,
-                        color = if (selected) contentColor else (accentDotColor ?: MaterialTheme.colorScheme.primary)
-                    )
-                }
-                hasWarning -> {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFEA580C))
-                    )
-                }
-                accentDotColor != null -> {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(if (selected) contentColor.copy(alpha = 0.85f) else accentDotColor)
-                    )
-                }
-            }
+    DropdownMenuItem(
+        text = {
             Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = contentColor,
-                maxLines = 1
+                text = scope.label,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                ),
+                color = MaterialTheme.colorScheme.onSurface
             )
-        }
-    }
+        },
+        leadingIcon = {
+            ScopeAvatar(scope = scope, size = 22.dp)
+        },
+        trailingIcon = if (selected) {
+            {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        } else {
+            null
+        },
+        onClick = onClick
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -752,20 +695,13 @@ private fun ResultCard(
                 .fillMaxWidth()
                 .padding(horizontal = 15.dp, vertical = 13.dp)
         ) {
-            // Top metadata row: host + date + source tags
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = buildString {
-                        append(item.host)
-                        if (!item.publishedDate.isNullOrBlank()) {
-                            append(" · ")
-                            append(item.publishedDate)
-                        }
-                    },
+                    text = item.host,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -796,7 +732,6 @@ private fun ResultCard(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Title
             Text(
                 text = item.title,
                 style = MaterialTheme.typography.titleMedium,
@@ -805,7 +740,6 @@ private fun ResultCard(
                 overflow = TextOverflow.Ellipsis
             )
 
-            // Snippet
             if (item.snippet.isNotBlank()) {
                 Spacer(modifier = Modifier.height(5.dp))
                 Text(
@@ -831,7 +765,7 @@ private fun ProviderErrorCard(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -840,23 +774,16 @@ private fun ProviderErrorCard(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ProviderAvatar(provider = provider, size = 34.dp)
+            ProviderAvatar(provider = provider, size = 32.dp)
             Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = provider.displayName,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = "${provider.shortName} · $message",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
             if (needsKey) {
                 TextButton(onClick = onConfigure) {
                     Icon(
@@ -865,13 +792,13 @@ private fun ProviderErrorCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("配置 Key")
+                    Text("Key")
                 }
             } else {
                 IconButton(onClick = onRetry) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "重试",
+                        contentDescription = null,
                         modifier = Modifier.size(19.dp)
                     )
                 }

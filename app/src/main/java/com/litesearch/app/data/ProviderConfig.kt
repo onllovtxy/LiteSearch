@@ -132,4 +132,13 @@ class SettingsStore(context: Context) {
         items.take(8).forEach { arr.put(it) }
         prefs.edit().putString("search_history", arr.toString()).apply()
     }
+
+    fun loadSelectedScope(): SearchScope {
+        val name = prefs.getString("selected_scope", null) ?: return SearchScope.ALL
+        return SearchScope.entries.firstOrNull { it.name == name } ?: SearchScope.ALL
+    }
+
+    fun saveSelectedScope(scope: SearchScope) {
+        prefs.edit().putString("selected_scope", scope.name).apply()
+    }
 }

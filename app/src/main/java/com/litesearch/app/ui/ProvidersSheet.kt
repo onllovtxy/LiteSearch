@@ -46,7 +46,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.litesearch.app.data.ProviderConfig
@@ -79,7 +78,7 @@ fun ProvidersSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 20.dp)
+                .padding(horizontal = 20.dp, vertical = 18.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -87,22 +86,21 @@ fun ProvidersSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Search Providers",
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                    text = "Providers",
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 TextButton(onClick = onTestAll) {
                     Text(
-                        text = "全部测试",
+                        text = "测试",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // Clean grouped white card mirroring the minimalist design
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -123,7 +121,7 @@ fun ProvidersSheet(
 
                         if (index < SearchProvider.entries.lastIndex) {
                             HorizontalDivider(
-                                modifier = Modifier.padding(start = 66.dp, end = 16.dp),
+                                modifier = Modifier.padding(start = 64.dp, end = 16.dp),
                                 thickness = 0.5.dp,
                                 color = MaterialTheme.colorScheme.outlineVariant
                             )
@@ -131,15 +129,6 @@ fun ProvidersSheet(
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(
-                text = "Exa、AnySearch、Keenable 开箱免费可用；Firecrawl 推荐填入免费 API Key。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
         }
     }
 
@@ -169,36 +158,28 @@ private fun ProviderListRow(
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp)
-            .alpha(if (config.enabled) 1f else 0.5f),
+            .alpha(if (config.enabled) 1f else 0.45f),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ProviderAvatar(provider = provider, size = 36.dp)
+        ProviderAvatar(provider = provider, size = 34.dp)
         Spacer(modifier = Modifier.width(14.dp))
 
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = provider.displayName,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            if (config.apiKey.isNotBlank()) {
-                Text(
-                    text = "已配置 Key",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+        Text(
+            text = provider.displayName,
+            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
 
         StatusPill(config = config, testState = testState)
 
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(4.dp))
 
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-            modifier = Modifier.size(20.dp)
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            modifier = Modifier.size(19.dp)
         )
     }
 }
@@ -210,12 +191,12 @@ private fun StatusPill(
 ) {
     val (label, textColor, bgColor) = when {
         !config.enabled -> Triple(
-            "Disabled",
+            "Off",
             MaterialTheme.colorScheme.onSurfaceVariant,
             MaterialTheme.colorScheme.surfaceVariant
         )
         testState is ProviderTestState.Testing -> Triple(
-            "Testing",
+            "…",
             MaterialTheme.colorScheme.onSurfaceVariant,
             MaterialTheme.colorScheme.surfaceVariant
         )
@@ -225,12 +206,12 @@ private fun StatusPill(
             Color(0xFFDCFCE7)
         )
         testState is ProviderTestState.NeedsKey -> Triple(
-            "Need Key",
+            "Key",
             Color(0xFFC2410C),
             Color(0xFFFFEDD5)
         )
         testState is ProviderTestState.Failed -> Triple(
-            "Failed",
+            "Error",
             Color(0xFFB91C1C),
             Color(0xFFFEE2E2)
         )
@@ -245,16 +226,16 @@ private fun StatusPill(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .background(bgColor)
-            .padding(horizontal = 11.dp, vertical = 5.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (testState is ProviderTestState.Testing) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(11.dp),
-                    strokeWidth = 1.6.dp,
+                    modifier = Modifier.size(10.dp),
+                    strokeWidth = 1.5.dp,
                     color = textColor
                 )
             }
@@ -294,38 +275,32 @@ private fun ProviderEditDialog(
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                ProviderAvatar(provider = config.provider, size = 30.dp)
-                Text(
-                    text = config.provider.displayName,
-                    style = MaterialTheme.typography.titleMedium
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ProviderAvatar(provider = config.provider, size = 28.dp)
+                    Text(
+                        text = config.provider.displayName,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = { enabled = it }
                 )
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "参与「全部」聚合搜索",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Switch(
-                        checked = enabled,
-                        onCheckedChange = { enabled = it }
-                    )
-                }
-
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
                     label = { Text("API Key") },
-                    placeholder = { Text(if (config.provider.keylessSupported) "可留空" else "粘贴 API Key") },
                     singleLine = true,
                     visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
@@ -340,71 +315,52 @@ private fun ProviderEditDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                OutlinedTextField(
+                    value = endpointUrl,
+                    onValueChange = { endpointUrl = it },
+                    label = { Text("Endpoint") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = config.provider.keyHint,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
                     TextButton(onClick = onOpenPortal) {
                         Text("获取 Key", fontSize = 12.sp)
                     }
-                }
-
-                OutlinedTextField(
-                    value = endpointUrl,
-                    onValueChange = { endpointUrl = it },
-                    label = { Text("MCP Endpoint") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (endpointUrl.trim() != config.provider.defaultUrl) {
-                    TextButton(
-                        onClick = { endpointUrl = config.provider.defaultUrl }
-                    ) {
-                        Text("恢复默认地址", fontSize = 12.sp)
+                    if (endpointUrl.trim() != config.provider.defaultUrl) {
+                        TextButton(onClick = { endpointUrl = config.provider.defaultUrl }) {
+                            Text("重置", fontSize = 12.sp)
+                        }
                     }
                 }
 
-                // Live test status feedback inside dialog
                 when (testState) {
-                    is ProviderTestState.Testing -> {
-                        Text(
-                            text = "正在握手测试 MCP 连接…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                     is ProviderTestState.Connected -> {
                         Text(
-                            text = "连接正常 · ${testState.latencyMs}ms（发现 ${testState.toolCount} 个工具）",
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            text = "OK · ${testState.latencyMs}ms",
+                            style = MaterialTheme.typography.labelMedium,
                             color = Color(0xFF15803D)
                         )
                     }
                     is ProviderTestState.NeedsKey -> {
                         Text(
-                            text = testState.message,
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "Key",
+                            style = MaterialTheme.typography.labelMedium,
                             color = Color(0xFFC2410C)
                         )
                     }
                     is ProviderTestState.Failed -> {
                         Text(
-                            text = "失败：${testState.message}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            text = "Error",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error
                         )
                     }
-                    ProviderTestState.NotTested -> Unit
+                    else -> Unit
                 }
             }
         },

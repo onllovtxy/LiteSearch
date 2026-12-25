@@ -32,11 +32,13 @@ data class SearchUiState(
     val providerStates: Map<SearchProvider, ProviderRunState> = SearchProvider.entries.associateWith { ProviderRunState.Idle },
     val testStates: Map<SearchProvider, ProviderTestState> = SearchProvider.entries.associateWith { ProviderTestState.NotTested },
     val history: List<String> = emptyList(),
+    val activeBrowserUrl: String? = null,
     val showProvidersSheet: Boolean = false,
     val editingProvider: SearchProvider? = null
 ) {
     val isSearching: Boolean
         get() {
+            if (selectedScope.isWebEngine) return false
             val target = selectedScope.toProviderOrNull()
             return if (target != null) {
                 providerStates[target] is ProviderRunState.Loading
@@ -47,6 +49,7 @@ data class SearchUiState(
 
     val visibleResults: List<MergedSearchResult>
         get() {
+            if (selectedScope.isWebEngine) return emptyList()
             val byProvider = providerStates.mapNotNull { (provider, state) ->
                 if (state is ProviderRunState.Success && state.results.isNotEmpty()) {
                     provider to state.results
@@ -55,18 +58,6 @@ data class SearchUiState(
                 }
             }.toMap()
             return ResultAggregator.aggregate(byProvider, selectedScope.toProviderOrNull())
-        }
-
-    val allMergedCount: Int
-        get() {
-            val byProvider = providerStates.mapNotNull { (provider, state) ->
-                if (state is ProviderRunState.Success && state.results.isNotEmpty()) {
-                    provider to state.results
-                } else {
-                    null
-                }
-            }.toMap()
-            return ResultAggregator.aggregate(byProvider, null).size
         }
 
     val enabledProviders: List<SearchProvider>
@@ -81,6 +72,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _uiState = MutableStateFlow(
         SearchUiState(
+            selectedScope = store.loadSelectedScope(),
             providerConfigs = store.loadProviderConfigs(),
             history = store.loadHistory()
         )
@@ -97,27 +89,42 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 queryInput = "",
                 submittedQuery = "",
+                activeBrowserUrl = null,
                 providerStates = SearchProvider.entries.associateWith { ProviderRunState.Idle }
             )
         }
     }
 
+    fun openInAppUrl(url: String) {
+        if (url.isBlank()) return
+        _uiState.update { it.copy(activeBrowserUrl = url) }
+    }
+
+    fun closeInAppBrowser() {
+        _uiState.update { it.copy(activeBrowserUrl = null) }
+    }
+
     fun selectScope(scope: SearchScope) {
+        store.saveSelectedScope(scope)
         val current = _uiState.value
         _uiState.update { it.copy(selectedScope = scope) }
 
         val activeQuery = current.submittedQuery
         if (activeQuery.isBlank()) return
 
+        val webEngine = scope.toWebEngineOrNull()
+        if (webEngine != null) {
+            _uiState.update { it.copy(activeBrowserUrl = webEngine.buildSearchUrl(activeQuery)) }
+            return
+        }
+
         val targetProvider = scope.toProviderOrNull()
         if (targetProvider != null) {
-            // If that single provider hasn't been fetched yet for this query, fetch it on demand!
             val state = current.providerStates[targetProvider]
             if (state is ProviderRunState.Idle || state == null) {
                 launchSingleProviderSearch(targetProvider, activeQuery)
             }
         } else {
-            // Switched back to ALL: kick off any enabled provider still Idle
             val toFetch = current.enabledProviders.filter { p ->
                 current.providerStates[p] is ProviderRunState.Idle
             }
@@ -133,6 +140,17 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
         recordHistory(query)
 
         val snapshot = _uiState.value
+        val webEngine = snapshot.selectedScope.toWebEngineOrNull()
+        if (webEngine != null) {
+            _uiState.update {
+                it.copy(
+                    queryInput = query,
+                    activeBrowserUrl = webEngine.buildSearchUrl(query)
+                )
+            }
+            return
+        }
+
         val targetProvider = snapshot.selectedScope.toProviderOrNull()
         val providersToRun = if (targetProvider != null) {
             listOf(targetProvider)
@@ -148,6 +166,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 queryInput = query,
                 submittedQuery = query,
+                activeBrowserUrl = null,
                 providerStates = initialStates
             )
         }
@@ -185,14 +204,14 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
         } catch (e: CancellationException) {
             throw e
         } catch (e: ProviderKeyRequiredException) {
-            setProviderRunState(provider, ProviderRunState.Error(e.message ?: "需要 API Key", needsKey = true))
+            setProviderRunState(provider, ProviderRunState.Error("需 API Key", needsKey = true))
         } catch (e: McpException) {
-            setProviderRunState(provider, ProviderRunState.Error(e.message ?: "请求失败", needsKey = e.isAuthError))
+            setProviderRunState(provider, ProviderRunState.Error(e.message ?: "失败", needsKey = e.isAuthError))
         } catch (e: Exception) {
             val readable = when {
-                e.message?.contains("Unable to resolve host", ignoreCase = true) == true -> "无法连接网络"
-                e.message?.contains("timeout", ignoreCase = true) == true -> "请求超时"
-                else -> e.message?.take(100) ?: "连接异常"
+                e.message?.contains("Unable to resolve host", ignoreCase = true) == true -> "无网络"
+                e.message?.contains("timeout", ignoreCase = true) == true -> "超时"
+                else -> "连接异常"
             }
             setProviderRunState(provider, ProviderRunState.Error(readable, needsKey = false))
         }
@@ -257,13 +276,12 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
                     endpointUrl = config.endpointUrl.trim().ifEmpty { provider.defaultUrl },
                     extraHeaders = provider.buildAuthHeaders(config.apiKey)
                 )
-                // For Firecrawl without key, verify whether keyless search actually works or needs a key
                 if (provider == SearchProvider.FIRECRAWL && config.apiKey.isBlank()) {
                     try {
                         SearchAdapters.search(config, "test", maxResults = 1)
                         setProviderTestState(provider, ProviderTestState.Connected(health.latencyMs, health.toolNames.size))
-                    } catch (e: ProviderKeyRequiredException) {
-                        setProviderTestState(provider, ProviderTestState.NeedsKey("需要 API Key"))
+                    } catch (_: ProviderKeyRequiredException) {
+                        setProviderTestState(provider, ProviderTestState.NeedsKey("Key"))
                     } catch (_: Exception) {
                         setProviderTestState(provider, ProviderTestState.Connected(health.latencyMs, health.toolNames.size))
                     }
@@ -272,12 +290,12 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
                 }
             } catch (e: McpException) {
                 if (e.isAuthError) {
-                    setProviderTestState(provider, ProviderTestState.NeedsKey(e.message ?: "认证失败"))
+                    setProviderTestState(provider, ProviderTestState.NeedsKey("Key"))
                 } else {
-                    setProviderTestState(provider, ProviderTestState.Failed(e.message ?: "连接失败"))
+                    setProviderTestState(provider, ProviderTestState.Failed(e.message ?: "失败"))
                 }
-            } catch (e: Exception) {
-                setProviderTestState(provider, ProviderTestState.Failed(e.message?.take(60) ?: "连接异常"))
+            } catch (_: Exception) {
+                setProviderTestState(provider, ProviderTestState.Failed("失败"))
             }
         }
     }
