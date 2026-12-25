@@ -1,8 +1,10 @@
 package com.litesearch.app
 
+import com.litesearch.app.data.CustomWebEngine
 import com.litesearch.app.data.ResultAggregator
 import com.litesearch.app.data.SearchProvider
 import com.litesearch.app.data.SearchResult
+import com.litesearch.app.data.SearchTarget
 import com.litesearch.app.data.WebSearchEngine
 import com.litesearch.app.mcp.SearchAdapters
 import org.junit.Assert.assertEquals
@@ -69,35 +71,47 @@ request_id: 0ab6ab5ca650401baf3a7b585962b675
 
     @Test
     fun aggregateDeduplicatesAndBoostsConsensus() {
+        val exaBadge = SearchProvider.EXA.toSourceBadge()
+        val anyBadge = SearchProvider.ANYSEARCH.toSourceBadge()
+
         val exaResults = listOf(
-            SearchResult("Only Exa", "https://example.com/only-exa", "Short", SearchProvider.EXA, rank = 0),
-            SearchResult("Shared Docs", "https://www.developer.android.com/compose?utm_source=exa", "Detailed snippet about Compose", SearchProvider.EXA, rank = 1)
+            SearchResult("Only Exa", "https://example.com/only-exa", "Short", exaBadge, rank = 0),
+            SearchResult("Shared Docs", "https://www.developer.android.com/compose?utm_source=exa", "Detailed snippet about Compose", exaBadge, rank = 1)
         )
         val anySearchResults = listOf(
-            SearchResult("Only AnySearch", "https://example.com/only-any", "Snippet", SearchProvider.ANYSEARCH, rank = 0),
-            SearchResult("Shared Docs Full Title", "https://developer.android.com/compose/", "Short", SearchProvider.ANYSEARCH, "2026-01-05", rank = 1)
+            SearchResult("Only AnySearch", "https://example.com/only-any", "Snippet", anyBadge, rank = 0),
+            SearchResult("Shared Docs Full Title", "https://developer.android.com/compose/", "Short", anyBadge, "2026-01-05", rank = 1)
         )
 
         val merged = ResultAggregator.aggregate(
             mapOf(
-                SearchProvider.EXA to exaResults,
-                SearchProvider.ANYSEARCH to anySearchResults
+                exaBadge.id to exaResults,
+                anyBadge.id to anySearchResults
             )
         )
 
         assertEquals(3, merged.size)
-        // Consensus result ranked first with both sources
         assertEquals("developer.android.com/compose", merged[0].canonicalUrl)
-        assertEquals(listOf(SearchProvider.EXA, SearchProvider.ANYSEARCH), merged[0].sources)
+        assertEquals(listOf(exaBadge, anyBadge), merged[0].sources)
         assertEquals("Shared Docs Full Title", merged[0].title)
         assertEquals("Detailed snippet about Compose", merged[0].snippet)
         assertEquals("2026-01-05", merged[0].publishedDate)
     }
 
     @Test
-    fun webEnginesBuildEncodedUrls() {
+    fun webAndCustomEnginesBuildUrlsAndTargetsRoundTrip() {
         assertEquals("https://www.baidu.com/s?wd=LiteSearch+%E6%B5%8B%E8%AF%95", WebSearchEngine.BAIDU.buildSearchUrl("LiteSearch 测试"))
         assertEquals("https://www.google.com/search?q=kotlin+compose", WebSearchEngine.GOOGLE.buildSearchUrl("kotlin compose"))
         assertEquals("https://www.bing.com/search?q=mcp+search", WebSearchEngine.BING.buildSearchUrl("mcp search"))
+
+        val customPlaceholder = CustomWebEngine("ddg", "DuckDuckGo", "https://duckduckgo.com/?q=%s")
+        assertEquals("https://duckduckgo.com/?q=hello+world", customPlaceholder.buildSearchUrl("hello world"))
+
+        val customPrefix = CustomWebEngine("gh", "GitHub", "https://github.com/search?q=")
+        assertEquals("https://github.com/search?q=litesearch", customPrefix.buildSearchUrl("litesearch"))
+
+        assertEquals(SearchTarget.BuiltInWeb(WebSearchEngine.GOOGLE), SearchTarget.fromKey("web:google"))
+        assertEquals(SearchTarget.CustomMcp("abc123"), SearchTarget.fromKey("cmcp:abc123"))
+        assertEquals(SearchTarget.CustomWeb("xyz789"), SearchTarget.fromKey("cweb:xyz789"))
     }
 }

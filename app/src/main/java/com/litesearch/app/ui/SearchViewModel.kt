@@ -3,6 +3,8 @@ package com.litesearch.app.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.litesearch.app.data.CustomMcpEngine
+import com.litesearch.app.data.CustomWebEngine
 import com.litesearch.app.data.MergedSearchResult
 import com.litesearch.app.data.ProviderConfig
 import com.litesearch.app.data.ProviderRunState
@@ -10,7 +12,7 @@ import com.litesearch.app.data.ProviderTestState
 import com.litesearch.app.data.ResultAggregator
 import com.litesearch.app.data.SearchProvider
 import com.litesearch.app.data.SearchResult
-import com.litesearch.app.data.SearchScope
+import com.litesearch.app.data.SearchTarget
 import com.litesearch.app.data.SettingsStore
 import com.litesearch.app.mcp.McpException
 import com.litesearch.app.mcp.McpHttpClient
@@ -23,61 +25,98 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.UUID
+
+sealed interface ProviderEditorState {
+    data object None : ProviderEditorState
+    data class BuiltInMcp(val provider: SearchProvider) : ProviderEditorState
+    data class CustomMcp(val engine: CustomMcpEngine?) : ProviderEditorState
+    data class CustomWeb(val engine: CustomWebEngine?) : ProviderEditorState
+    data object AddPicker : ProviderEditorState
+}
 
 data class SearchUiState(
     val queryInput: String = "",
     val submittedQuery: String = "",
-    val selectedScope: SearchScope = SearchScope.ALL,
+    val selectedTarget: SearchTarget = SearchTarget.AllMcp,
     val providerConfigs: Map<SearchProvider, ProviderConfig> = emptyMap(),
-    val providerStates: Map<SearchProvider, ProviderRunState> = SearchProvider.entries.associateWith { ProviderRunState.Idle },
-    val testStates: Map<SearchProvider, ProviderTestState> = SearchProvider.entries.associateWith { ProviderTestState.NotTested },
+    val customMcpEngines: List<CustomMcpEngine> = emptyList(),
+    val customWebEngines: List<CustomWebEngine> = emptyList(),
+    val sourceStates: Map<String, ProviderRunState> = emptyMap(),
+    val testStates: Map<String, ProviderTestState> = emptyMap(),
     val history: List<String> = emptyList(),
     val activeBrowserUrl: String? = null,
     val showProvidersSheet: Boolean = false,
-    val editingProvider: SearchProvider? = null
+    val editorState: ProviderEditorState = ProviderEditorState.None
 ) {
     val isSearching: Boolean
-        get() {
-            if (selectedScope.isWebEngine) return false
-            val target = selectedScope.toProviderOrNull()
-            return if (target != null) {
-                providerStates[target] is ProviderRunState.Loading
-            } else {
-                providerStates.values.any { it is ProviderRunState.Loading }
-            }
+        get() = when (val t = selectedTarget) {
+            SearchTarget.AllMcp -> sourceStates.values.any { it is ProviderRunState.Loading }
+            is SearchTarget.BuiltInMcp -> sourceStates[t.key] is ProviderRunState.Loading
+            is SearchTarget.CustomMcp -> sourceStates[t.key] is ProviderRunState.Loading
+            is SearchTarget.BuiltInWeb, is SearchTarget.CustomWeb -> false
         }
 
     val visibleResults: List<MergedSearchResult>
         get() {
-            if (selectedScope.isWebEngine) return emptyList()
-            val byProvider = providerStates.mapNotNull { (provider, state) ->
+            if (selectedTarget.isWebTarget) return emptyList()
+            val bySource = sourceStates.mapNotNull { (sourceId, state) ->
                 if (state is ProviderRunState.Success && state.results.isNotEmpty()) {
-                    provider to state.results
+                    sourceId to state.results
                 } else {
                     null
                 }
             }.toMap()
-            return ResultAggregator.aggregate(byProvider, selectedScope.toProviderOrNull())
+            val filterId = when (val t = selectedTarget) {
+                SearchTarget.AllMcp -> null
+                is SearchTarget.BuiltInMcp -> t.key
+                is SearchTarget.CustomMcp -> t.key
+                else -> null
+            }
+            return ResultAggregator.aggregate(bySource, filterId)
         }
 
-    val enabledProviders: List<SearchProvider>
+    fun targetLabel(target: SearchTarget): String = when (target) {
+        SearchTarget.AllMcp -> "聚合"
+        is SearchTarget.BuiltInMcp -> target.provider.shortName
+        is SearchTarget.CustomMcp -> customMcpEngines.firstOrNull { it.id == target.id }?.name ?: "MCP"
+        is SearchTarget.BuiltInWeb -> target.engine.displayName
+        is SearchTarget.CustomWeb -> customWebEngines.firstOrNull { it.id == target.id }?.name ?: "网页"
+    }
+
+    val enabledBuiltInProviders: List<SearchProvider>
         get() = SearchProvider.entries.filter { providerConfigs[it]?.enabled != false }
+
+    val enabledCustomMcps: List<CustomMcpEngine>
+        get() = customMcpEngines.filter { it.enabled }
 }
 
 class SearchViewModel(application: Application) : AndroidViewModel(application) {
 
     private val store = SettingsStore(application)
     private var activeSearchJob: Job? = null
-    private val singleProviderJobs = mutableMapOf<SearchProvider, Job>()
+    private val singleSourceJobs = mutableMapOf<String, Job>()
 
-    private val _uiState = MutableStateFlow(
-        SearchUiState(
-            selectedScope = store.loadSelectedScope(),
+    private val _uiState = MutableStateFlow(loadInitialState())
+    val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
+
+    private fun loadInitialState(): SearchUiState {
+        val customMcps = store.loadCustomMcpEngines()
+        val customWebs = store.loadCustomWebEngines()
+        val rawTarget = store.loadSelectedTarget()
+        val validTarget = when (rawTarget) {
+            is SearchTarget.CustomMcp -> if (customMcps.any { it.id == rawTarget.id }) rawTarget else SearchTarget.AllMcp
+            is SearchTarget.CustomWeb -> if (customWebs.any { it.id == rawTarget.id }) rawTarget else SearchTarget.AllMcp
+            else -> rawTarget
+        }
+        return SearchUiState(
+            selectedTarget = validTarget,
             providerConfigs = store.loadProviderConfigs(),
+            customMcpEngines = customMcps,
+            customWebEngines = customWebs,
             history = store.loadHistory()
         )
-    )
-    val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
+    }
 
     fun updateQueryInput(value: String) {
         _uiState.update { it.copy(queryInput = value) }
@@ -90,7 +129,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
                 queryInput = "",
                 submittedQuery = "",
                 activeBrowserUrl = null,
-                providerStates = SearchProvider.entries.associateWith { ProviderRunState.Idle }
+                sourceStates = emptyMap()
             )
         }
     }
@@ -104,31 +143,47 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(activeBrowserUrl = null) }
     }
 
-    fun selectScope(scope: SearchScope) {
-        store.saveSelectedScope(scope)
+    fun selectTarget(target: SearchTarget) {
+        store.saveSelectedTarget(target)
         val current = _uiState.value
-        _uiState.update { it.copy(selectedScope = scope) }
+        _uiState.update { it.copy(selectedTarget = target) }
 
         val activeQuery = current.submittedQuery
         if (activeQuery.isBlank()) return
 
-        val webEngine = scope.toWebEngineOrNull()
-        if (webEngine != null) {
-            _uiState.update { it.copy(activeBrowserUrl = webEngine.buildSearchUrl(activeQuery)) }
-            return
-        }
-
-        val targetProvider = scope.toProviderOrNull()
-        if (targetProvider != null) {
-            val state = current.providerStates[targetProvider]
-            if (state is ProviderRunState.Idle || state == null) {
-                launchSingleProviderSearch(targetProvider, activeQuery)
+        when (target) {
+            is SearchTarget.BuiltInWeb -> {
+                _uiState.update { it.copy(activeBrowserUrl = target.engine.buildSearchUrl(activeQuery)) }
             }
-        } else {
-            val toFetch = current.enabledProviders.filter { p ->
-                current.providerStates[p] is ProviderRunState.Idle
+            is SearchTarget.CustomWeb -> {
+                val engine = current.customWebEngines.firstOrNull { it.id == target.id } ?: return
+                _uiState.update { it.copy(activeBrowserUrl = engine.buildSearchUrl(activeQuery)) }
             }
-            toFetch.forEach { launchSingleProviderSearch(it, activeQuery) }
+            is SearchTarget.BuiltInMcp -> {
+                if (current.sourceStates[target.key] == null || current.sourceStates[target.key] is ProviderRunState.Idle) {
+                    launchBuiltInMcp(target.provider, activeQuery)
+                }
+            }
+            is SearchTarget.CustomMcp -> {
+                val engine = current.customMcpEngines.firstOrNull { it.id == target.id } ?: return
+                if (current.sourceStates[target.key] == null || current.sourceStates[target.key] is ProviderRunState.Idle) {
+                    launchCustomMcp(engine, activeQuery)
+                }
+            }
+            SearchTarget.AllMcp -> {
+                current.enabledBuiltInProviders.forEach { p ->
+                    val k = p.sourceId
+                    if (current.sourceStates[k] == null || current.sourceStates[k] is ProviderRunState.Idle) {
+                        launchBuiltInMcp(p, activeQuery)
+                    }
+                }
+                current.enabledCustomMcps.forEach { c ->
+                    val k = "cmcp:${c.id}"
+                    if (current.sourceStates[k] == null || current.sourceStates[k] is ProviderRunState.Idle) {
+                        launchCustomMcp(c, activeQuery)
+                    }
+                }
+            }
         }
     }
 
@@ -140,26 +195,51 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
         recordHistory(query)
 
         val snapshot = _uiState.value
-        val webEngine = snapshot.selectedScope.toWebEngineOrNull()
-        if (webEngine != null) {
-            _uiState.update {
-                it.copy(
-                    queryInput = query,
-                    activeBrowserUrl = webEngine.buildSearchUrl(query)
-                )
+        when (val target = snapshot.selectedTarget) {
+            is SearchTarget.BuiltInWeb -> {
+                _uiState.update {
+                    it.copy(
+                        queryInput = query,
+                        activeBrowserUrl = target.engine.buildSearchUrl(query)
+                    )
+                }
+                return
             }
-            return
+            is SearchTarget.CustomWeb -> {
+                val engine = snapshot.customWebEngines.firstOrNull { it.id == target.id }
+                if (engine != null) {
+                    _uiState.update {
+                        it.copy(
+                            queryInput = query,
+                            activeBrowserUrl = engine.buildSearchUrl(query)
+                        )
+                    }
+                    return
+                }
+            }
+            else -> Unit
         }
 
-        val targetProvider = snapshot.selectedScope.toProviderOrNull()
-        val providersToRun = if (targetProvider != null) {
-            listOf(targetProvider)
-        } else {
-            snapshot.enabledProviders.ifEmpty { SearchProvider.entries.toList() }
+        val builtInsToRun = mutableListOf<SearchProvider>()
+        val customsToRun = mutableListOf<CustomMcpEngine>()
+
+        when (val target = snapshot.selectedTarget) {
+            is SearchTarget.BuiltInMcp -> builtInsToRun.add(target.provider)
+            is SearchTarget.CustomMcp -> {
+                snapshot.customMcpEngines.firstOrNull { it.id == target.id }?.let { customsToRun.add(it) }
+            }
+            else -> {
+                builtInsToRun.addAll(snapshot.enabledBuiltInProviders)
+                customsToRun.addAll(snapshot.enabledCustomMcps)
+                if (builtInsToRun.isEmpty() && customsToRun.isEmpty()) {
+                    builtInsToRun.addAll(SearchProvider.entries)
+                }
+            }
         }
 
-        val initialStates = SearchProvider.entries.associateWith { p ->
-            if (p in providersToRun) ProviderRunState.Loading else ProviderRunState.Idle
+        val initialStates = buildMap {
+            builtInsToRun.forEach { put(it.sourceId, ProviderRunState.Loading) }
+            customsToRun.forEach { put("cmcp:${it.id}", ProviderRunState.Loading) }
         }
 
         _uiState.update {
@@ -167,59 +247,95 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
                 queryInput = query,
                 submittedQuery = query,
                 activeBrowserUrl = null,
-                providerStates = initialStates
+                sourceStates = initialStates
             )
         }
 
         activeSearchJob = viewModelScope.launch {
-            providersToRun.forEach { provider ->
-                launch {
-                    executeProviderSearch(provider, query)
-                }
+            builtInsToRun.forEach { provider ->
+                launch { executeBuiltInMcp(provider, query) }
+            }
+            customsToRun.forEach { custom ->
+                launch { executeCustomMcp(custom, query) }
             }
         }
     }
 
-    fun retryProvider(provider: SearchProvider) {
-        val query = _uiState.value.submittedQuery
+    fun retryCurrentTarget() {
+        val state = _uiState.value
+        val query = state.submittedQuery
         if (query.isBlank()) return
-        launchSingleProviderSearch(provider, query)
-    }
-
-    private fun launchSingleProviderSearch(provider: SearchProvider, query: String) {
-        singleProviderJobs[provider]?.cancel()
-        setProviderRunState(provider, ProviderRunState.Loading)
-        singleProviderJobs[provider] = viewModelScope.launch {
-            executeProviderSearch(provider, query)
+        when (val t = state.selectedTarget) {
+            is SearchTarget.BuiltInMcp -> launchBuiltInMcp(t.provider, query)
+            is SearchTarget.CustomMcp -> state.customMcpEngines.firstOrNull { it.id == t.id }?.let { launchCustomMcp(it, query) }
+            else -> submitSearch(query)
         }
     }
 
-    private suspend fun executeProviderSearch(provider: SearchProvider, query: String) {
+    private fun launchBuiltInMcp(provider: SearchProvider, query: String) {
+        val key = provider.sourceId
+        singleSourceJobs[key]?.cancel()
+        setSourceRunState(key, ProviderRunState.Loading)
+        singleSourceJobs[key] = viewModelScope.launch {
+            executeBuiltInMcp(provider, query)
+        }
+    }
+
+    private fun launchCustomMcp(engine: CustomMcpEngine, query: String) {
+        val key = "cmcp:${engine.id}"
+        singleSourceJobs[key]?.cancel()
+        setSourceRunState(key, ProviderRunState.Loading)
+        singleSourceJobs[key] = viewModelScope.launch {
+            executeCustomMcp(engine, query)
+        }
+    }
+
+    private suspend fun executeBuiltInMcp(provider: SearchProvider, query: String) {
+        val key = provider.sourceId
         val config = _uiState.value.providerConfigs[provider] ?: ProviderConfig(provider)
         val startNs = System.nanoTime()
         try {
             val results: List<SearchResult> = SearchAdapters.search(config, query, maxResults = 8)
             val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
-            setProviderRunState(provider, ProviderRunState.Success(results, elapsedMs))
+            setSourceRunState(key, ProviderRunState.Success(results, elapsedMs))
         } catch (e: CancellationException) {
             throw e
         } catch (e: ProviderKeyRequiredException) {
-            setProviderRunState(provider, ProviderRunState.Error("需 API Key", needsKey = true))
+            setSourceRunState(key, ProviderRunState.Error("需 Key", needsKey = true))
         } catch (e: McpException) {
-            setProviderRunState(provider, ProviderRunState.Error(e.message ?: "失败", needsKey = e.isAuthError))
+            setSourceRunState(key, ProviderRunState.Error(e.message ?: "失败", needsKey = e.isAuthError))
         } catch (e: Exception) {
-            val readable = when {
-                e.message?.contains("Unable to resolve host", ignoreCase = true) == true -> "无网络"
-                e.message?.contains("timeout", ignoreCase = true) == true -> "超时"
-                else -> "连接异常"
-            }
-            setProviderRunState(provider, ProviderRunState.Error(readable, needsKey = false))
+            setSourceRunState(key, ProviderRunState.Error(formatNetworkError(e)))
         }
     }
 
-    private fun setProviderRunState(provider: SearchProvider, state: ProviderRunState) {
+    private suspend fun executeCustomMcp(engine: CustomMcpEngine, query: String) {
+        val key = "cmcp:${engine.id}"
+        val startNs = System.nanoTime()
+        try {
+            val results = SearchAdapters.searchCustomMcp(engine, query, maxResults = 8)
+            val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+            setSourceRunState(key, ProviderRunState.Success(results, elapsedMs))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ProviderKeyRequiredException) {
+            setSourceRunState(key, ProviderRunState.Error("需 Key", needsKey = true))
+        } catch (e: McpException) {
+            setSourceRunState(key, ProviderRunState.Error(e.message ?: "失败", needsKey = e.isAuthError))
+        } catch (e: Exception) {
+            setSourceRunState(key, ProviderRunState.Error(formatNetworkError(e)))
+        }
+    }
+
+    private fun formatNetworkError(e: Exception): String = when {
+        e.message?.contains("Unable to resolve host", ignoreCase = true) == true -> "无网络"
+        e.message?.contains("timeout", ignoreCase = true) == true -> "超时"
+        else -> "连接异常"
+    }
+
+    private fun setSourceRunState(key: String, state: ProviderRunState) {
         _uiState.update { current ->
-            current.copy(providerStates = current.providerStates + (provider to state))
+            current.copy(sourceStates = current.sourceStates + (key to state))
         }
     }
 
@@ -240,18 +356,18 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun closeProvidersSheet() {
-        _uiState.update { it.copy(showProvidersSheet = false, editingProvider = null) }
+        _uiState.update { it.copy(showProvidersSheet = false, editorState = ProviderEditorState.None) }
     }
 
-    fun openProviderConfig(provider: SearchProvider) {
-        _uiState.update { it.copy(showProvidersSheet = true, editingProvider = provider) }
+    fun openEditor(editor: ProviderEditorState) {
+        _uiState.update { it.copy(showProvidersSheet = true, editorState = editor) }
     }
 
-    fun closeProviderConfig() {
-        _uiState.update { it.copy(editingProvider = null) }
+    fun closeEditor() {
+        _uiState.update { it.copy(editorState = ProviderEditorState.None) }
     }
 
-    fun saveProviderConfig(updated: ProviderConfig) {
+    fun saveBuiltInProviderConfig(updated: ProviderConfig) {
         val sanitized = updated.copy(
             endpointUrl = updated.endpointUrl.trim().ifEmpty { updated.provider.defaultUrl },
             apiKey = updated.apiKey.trim()
@@ -260,60 +376,184 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { current ->
             current.copy(
                 providerConfigs = current.providerConfigs + (sanitized.provider to sanitized),
-                testStates = current.testStates + (sanitized.provider to ProviderTestState.NotTested),
-                editingProvider = null
+                testStates = current.testStates + (sanitized.provider.sourceId to ProviderTestState.NotTested),
+                editorState = ProviderEditorState.None
             )
         }
     }
 
-    fun testProvider(provider: SearchProvider, overrideConfig: ProviderConfig? = null) {
-        val config = overrideConfig ?: _uiState.value.providerConfigs[provider] ?: ProviderConfig(provider)
-        setProviderTestState(provider, ProviderTestState.Testing)
+    fun saveCustomWebEngine(existingId: String?, name: String, urlTemplate: String) {
+        val cleanName = name.trim()
+        val cleanUrl = urlTemplate.trim()
+        if (cleanName.isEmpty() || cleanUrl.isEmpty()) return
+        val normalizedUrl = if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
+            cleanUrl
+        } else {
+            "https://$cleanUrl"
+        }
 
+        val currentList = _uiState.value.customWebEngines
+        val updatedList = if (existingId == null) {
+            currentList + CustomWebEngine(
+                id = UUID.randomUUID().toString().take(8),
+                name = cleanName,
+                urlTemplate = normalizedUrl
+            )
+        } else {
+            currentList.map {
+                if (it.id == existingId) it.copy(name = cleanName, urlTemplate = normalizedUrl) else it
+            }
+        }
+        store.saveCustomWebEngines(updatedList)
+        _uiState.update { it.copy(customWebEngines = updatedList, editorState = ProviderEditorState.None) }
+    }
+
+    fun deleteCustomWebEngine(id: String) {
+        val updatedList = _uiState.value.customWebEngines.filterNot { it.id == id }
+        store.saveCustomWebEngines(updatedList)
+        val fallbackTarget = if (_uiState.value.selectedTarget == SearchTarget.CustomWeb(id)) {
+            store.saveSelectedTarget(SearchTarget.AllMcp)
+            SearchTarget.AllMcp
+        } else {
+            _uiState.value.selectedTarget
+        }
+        _uiState.update {
+            it.copy(
+                customWebEngines = updatedList,
+                selectedTarget = fallbackTarget,
+                editorState = ProviderEditorState.None
+            )
+        }
+    }
+
+    fun saveCustomMcpEngine(
+        existingId: String?,
+        name: String,
+        endpointUrl: String,
+        apiKey: String,
+        toolName: String,
+        enabled: Boolean
+    ) {
+        val cleanName = name.trim()
+        val cleanEndpoint = endpointUrl.trim()
+        if (cleanName.isEmpty() || cleanEndpoint.isEmpty()) return
+        val normalizedEndpoint = if (cleanEndpoint.startsWith("http://") || cleanEndpoint.startsWith("https://")) {
+            cleanEndpoint
+        } else {
+            "https://$cleanEndpoint"
+        }
+
+        val currentList = _uiState.value.customMcpEngines
+        val updatedList = if (existingId == null) {
+            currentList + CustomMcpEngine(
+                id = UUID.randomUUID().toString().take(8),
+                name = cleanName,
+                endpointUrl = normalizedEndpoint,
+                apiKey = apiKey.trim(),
+                toolName = toolName.trim(),
+                enabled = enabled
+            )
+        } else {
+            currentList.map {
+                if (it.id == existingId) {
+                    it.copy(
+                        name = cleanName,
+                        endpointUrl = normalizedEndpoint,
+                        apiKey = apiKey.trim(),
+                        toolName = toolName.trim(),
+                        enabled = enabled
+                    )
+                } else {
+                    it
+                }
+            }
+        }
+        store.saveCustomMcpEngines(updatedList)
+        _uiState.update { it.copy(customMcpEngines = updatedList, editorState = ProviderEditorState.None) }
+    }
+
+    fun deleteCustomMcpEngine(id: String) {
+        val updatedList = _uiState.value.customMcpEngines.filterNot { it.id == id }
+        store.saveCustomMcpEngines(updatedList)
+        val fallbackTarget = if (_uiState.value.selectedTarget == SearchTarget.CustomMcp(id)) {
+            store.saveSelectedTarget(SearchTarget.AllMcp)
+            SearchTarget.AllMcp
+        } else {
+            _uiState.value.selectedTarget
+        }
+        _uiState.update {
+            it.copy(
+                customMcpEngines = updatedList,
+                selectedTarget = fallbackTarget,
+                editorState = ProviderEditorState.None
+            )
+        }
+    }
+
+    fun testBuiltInProvider(provider: SearchProvider, draft: ProviderConfig) {
+        val key = provider.sourceId
+        setTestState(key, ProviderTestState.Testing)
         viewModelScope.launch {
             try {
                 val health = McpHttpClient.testConnection(
-                    endpointUrl = config.endpointUrl.trim().ifEmpty { provider.defaultUrl },
-                    extraHeaders = provider.buildAuthHeaders(config.apiKey)
+                    endpointUrl = draft.endpointUrl.trim().ifEmpty { provider.defaultUrl },
+                    extraHeaders = provider.buildAuthHeaders(draft.apiKey)
                 )
-                if (provider == SearchProvider.FIRECRAWL && config.apiKey.isBlank()) {
+                if (provider == SearchProvider.FIRECRAWL && draft.apiKey.isBlank()) {
                     try {
-                        SearchAdapters.search(config, "test", maxResults = 1)
-                        setProviderTestState(provider, ProviderTestState.Connected(health.latencyMs, health.toolNames.size))
+                        SearchAdapters.search(draft, "test", maxResults = 1)
+                        setTestState(key, ProviderTestState.Connected(health.latencyMs, health.toolNames.size))
                     } catch (_: ProviderKeyRequiredException) {
-                        setProviderTestState(provider, ProviderTestState.NeedsKey("Key"))
+                        setTestState(key, ProviderTestState.NeedsKey("Key"))
                     } catch (_: Exception) {
-                        setProviderTestState(provider, ProviderTestState.Connected(health.latencyMs, health.toolNames.size))
+                        setTestState(key, ProviderTestState.Connected(health.latencyMs, health.toolNames.size))
                     }
                 } else {
-                    setProviderTestState(provider, ProviderTestState.Connected(health.latencyMs, health.toolNames.size))
+                    setTestState(key, ProviderTestState.Connected(health.latencyMs, health.toolNames.size))
                 }
             } catch (e: McpException) {
                 if (e.isAuthError) {
-                    setProviderTestState(provider, ProviderTestState.NeedsKey("Key"))
+                    setTestState(key, ProviderTestState.NeedsKey("Key"))
                 } else {
-                    setProviderTestState(provider, ProviderTestState.Failed(e.message ?: "失败"))
+                    setTestState(key, ProviderTestState.Failed(e.message ?: "Error"))
                 }
             } catch (_: Exception) {
-                setProviderTestState(provider, ProviderTestState.Failed("失败"))
+                setTestState(key, ProviderTestState.Failed("Error"))
             }
         }
     }
 
-    fun testAllProviders() {
-        SearchProvider.entries.forEach { testProvider(it) }
+    fun testCustomMcp(testKey: String, endpointUrl: String, apiKey: String) {
+        val cleanUrl = endpointUrl.trim()
+        if (cleanUrl.isEmpty()) return
+        setTestState(testKey, ProviderTestState.Testing)
+        viewModelScope.launch {
+            try {
+                val headers = if (apiKey.isNotBlank()) mapOf("Authorization" to "Bearer ${apiKey.trim()}") else emptyMap()
+                val health = McpHttpClient.testConnection(cleanUrl, headers)
+                setTestState(testKey, ProviderTestState.Connected(health.latencyMs, health.toolNames.size))
+            } catch (e: McpException) {
+                if (e.isAuthError) {
+                    setTestState(testKey, ProviderTestState.NeedsKey("Key"))
+                } else {
+                    setTestState(testKey, ProviderTestState.Failed(e.message ?: "Error"))
+                }
+            } catch (_: Exception) {
+                setTestState(testKey, ProviderTestState.Failed("Error"))
+            }
+        }
     }
 
-    private fun setProviderTestState(provider: SearchProvider, state: ProviderTestState) {
+    private fun setTestState(key: String, state: ProviderTestState) {
         _uiState.update { current ->
-            current.copy(testStates = current.testStates + (provider to state))
+            current.copy(testStates = current.testStates + (key to state))
         }
     }
 
     private fun cancelAllSearchJobs() {
         activeSearchJob?.cancel()
         activeSearchJob = null
-        singleProviderJobs.values.forEach { it.cancel() }
-        singleProviderJobs.clear()
+        singleSourceJobs.values.forEach { it.cancel() }
+        singleSourceJobs.clear()
     }
 }

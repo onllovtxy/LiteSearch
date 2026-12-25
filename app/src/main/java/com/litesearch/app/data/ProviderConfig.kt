@@ -2,6 +2,7 @@ package com.litesearch.app.data
 
 import android.content.Context
 import org.json.JSONArray
+import org.json.JSONObject
 
 enum class SearchProvider(
     val id: String,
@@ -12,7 +13,6 @@ enum class SearchProvider(
     val badgeBgLightHex: Long,
     val badgeBgDarkHex: Long,
     val keylessSupported: Boolean,
-    val keyHint: String,
     val keyPortalUrl: String
 ) {
     EXA(
@@ -24,7 +24,6 @@ enum class SearchProvider(
         badgeBgLightHex = 0xFFEFF4FF,
         badgeBgDarkHex = 0xFF1E2A44,
         keylessSupported = true,
-        keyHint = "可选 · 留空免费使用，填入 API Key 可提高频率上限",
         keyPortalUrl = "https://dashboard.exa.ai/api-keys"
     ),
     FIRECRAWL(
@@ -36,7 +35,6 @@ enum class SearchProvider(
         badgeBgLightHex = 0xFFFFF2EB,
         badgeBgDarkHex = 0xFF3A2318,
         keylessSupported = false,
-        keyHint = "推荐填入免费 API Key（匿名访问受 IP 限制）",
         keyPortalUrl = "https://firecrawl.dev/app/api-keys"
     ),
     ANYSEARCH(
@@ -48,7 +46,6 @@ enum class SearchProvider(
         badgeBgLightHex = 0xFFF1F2F4,
         badgeBgDarkHex = 0xFF2B2D33,
         keylessSupported = true,
-        keyHint = "可选 · 留空免费使用，填入 API Key 可提高额度",
         keyPortalUrl = "https://anysearch.com"
     ),
     KEENABLE(
@@ -56,13 +53,20 @@ enum class SearchProvider(
         displayName = "Keenable",
         shortName = "Keenable",
         defaultUrl = "https://api.keenable.ai/mcp",
-        accentColorHex = 0xFF3949AB,
-        badgeBgLightHex = 0xFFEEF0FB,
-        badgeBgDarkHex = 0xFF212545,
+        accentColorHex = 0xFF0066FF,
+        badgeBgLightHex = 0xFFEBF3FF,
+        badgeBgDarkHex = 0xFF182A4D,
         keylessSupported = true,
-        keyHint = "可选 · 留空免费使用，填入 API Key 可提高额度",
         keyPortalUrl = "https://keenable.ai"
     );
+
+    val sourceId: String get() = "mcp:$id"
+
+    fun toSourceBadge(): SourceBadge = SourceBadge(
+        id = sourceId,
+        label = shortName,
+        builtInProvider = this
+    )
 
     fun buildAuthHeaders(apiKey: String): Map<String, String> {
         val trimmed = apiKey.trim()
@@ -114,6 +118,78 @@ class SettingsStore(context: Context) {
             .apply()
     }
 
+    fun loadCustomWebEngines(): List<CustomWebEngine> {
+        val raw = prefs.getString("custom_web_engines", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val name = obj.optString("name").trim()
+                    val url = obj.optString("urlTemplate").trim()
+                    if (id.isNotEmpty() && name.isNotEmpty() && url.isNotEmpty()) {
+                        add(CustomWebEngine(id = id, name = name, urlTemplate = url))
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCustomWebEngines(engines: List<CustomWebEngine>) {
+        val arr = JSONArray()
+        engines.forEach { e ->
+            arr.put(JSONObject().apply {
+                put("id", e.id)
+                put("name", e.name)
+                put("urlTemplate", e.urlTemplate)
+            })
+        }
+        prefs.edit().putString("custom_web_engines", arr.toString()).apply()
+    }
+
+    fun loadCustomMcpEngines(): List<CustomMcpEngine> {
+        val raw = prefs.getString("custom_mcp_engines", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val name = obj.optString("name").trim()
+                    val endpoint = obj.optString("endpointUrl").trim()
+                    if (id.isNotEmpty() && name.isNotEmpty() && endpoint.isNotEmpty()) {
+                        add(
+                            CustomMcpEngine(
+                                id = id,
+                                name = name,
+                                endpointUrl = endpoint,
+                                apiKey = obj.optString("apiKey", ""),
+                                toolName = obj.optString("toolName", ""),
+                                enabled = obj.optBoolean("enabled", true)
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCustomMcpEngines(engines: List<CustomMcpEngine>) {
+        val arr = JSONArray()
+        engines.forEach { e ->
+            arr.put(JSONObject().apply {
+                put("id", e.id)
+                put("name", e.name)
+                put("endpointUrl", e.endpointUrl)
+                put("apiKey", e.apiKey)
+                put("toolName", e.toolName)
+                put("enabled", e.enabled)
+            })
+        }
+        prefs.edit().putString("custom_mcp_engines", arr.toString()).apply()
+    }
+
     fun loadHistory(): List<String> {
         val raw = prefs.getString("search_history", null) ?: return emptyList()
         return runCatching {
@@ -133,12 +209,12 @@ class SettingsStore(context: Context) {
         prefs.edit().putString("search_history", arr.toString()).apply()
     }
 
-    fun loadSelectedScope(): SearchScope {
-        val name = prefs.getString("selected_scope", null) ?: return SearchScope.ALL
-        return SearchScope.entries.firstOrNull { it.name == name } ?: SearchScope.ALL
+    fun loadSelectedTarget(): SearchTarget {
+        val key = prefs.getString("selected_target", null)
+        return SearchTarget.fromKey(key)
     }
 
-    fun saveSelectedScope(scope: SearchScope) {
-        prefs.edit().putString("selected_scope", scope.name).apply()
+    fun saveSelectedTarget(target: SearchTarget) {
+        prefs.edit().putString("selected_target", target.key).apply()
     }
 }

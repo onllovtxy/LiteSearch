@@ -1,8 +1,10 @@
 package com.litesearch.app.mcp
 
+import com.litesearch.app.data.CustomMcpEngine
 import com.litesearch.app.data.ProviderConfig
 import com.litesearch.app.data.SearchProvider
 import com.litesearch.app.data.SearchResult
+import com.litesearch.app.data.SourceBadge
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -26,19 +28,45 @@ object SearchAdapters {
 
         val text = callResult.text.trim()
         if (isKeylessBlockedMessage(text)) {
-            throw ProviderKeyRequiredException("需要配置 ${config.provider.displayName} API Key")
+            throw ProviderKeyRequiredException("需 Key")
         }
         if (callResult.isError) {
-            throw McpException(text.take(180).ifEmpty { "${config.provider.displayName} 搜索失败" })
+            throw McpException(text.take(120).ifEmpty { "失败" })
         }
         if (text.isEmpty()) return emptyList()
 
+        val badge = config.provider.toSourceBadge()
         return when (config.provider) {
-            SearchProvider.EXA -> parseExa(text)
-            SearchProvider.FIRECRAWL -> parseFirecrawl(text)
-            SearchProvider.ANYSEARCH -> parseAnySearch(text)
-            SearchProvider.KEENABLE -> parseKeenable(text)
+            SearchProvider.EXA -> parseExa(text, badge)
+            SearchProvider.FIRECRAWL -> parseFirecrawl(text, badge)
+            SearchProvider.ANYSEARCH -> parseAnySearch(text, badge)
+            SearchProvider.KEENABLE -> parseKeenable(text, badge)
         }
+    }
+
+    suspend fun searchCustomMcp(
+        engine: CustomMcpEngine,
+        query: String,
+        maxResults: Int = 8
+    ): List<SearchResult> {
+        val callResult = McpHttpClient.callCustomSearchTool(
+            endpointUrl = engine.endpointUrl,
+            preferredToolName = engine.toolName,
+            query = query,
+            maxResults = maxResults,
+            extraHeaders = engine.buildAuthHeaders()
+        )
+        val text = callResult.text.trim()
+        if (isKeylessBlockedMessage(text)) {
+            throw ProviderKeyRequiredException("需 Key")
+        }
+        if (callResult.isError) {
+            throw McpException(text.take(120).ifEmpty { "失败" })
+        }
+        if (text.isEmpty()) return emptyList()
+
+        val badge = SourceBadge(id = "cmcp:${engine.id}", label = engine.name, builtInProvider = null)
+        return parseUniversal(text, badge)
     }
 
     private fun buildToolRequest(
@@ -76,29 +104,34 @@ object SearchAdapters {
             text.contains("Create an API key at", ignoreCase = true)
     }
 
-    // -------------------------------------------------------------------------
-    // 1. Exa MCP Parser
-    // Format:
-    // Title: ...
-    // URL: ...
-    // Published: N/A
-    // Author: N/A
-    // Highlights:
-    // ...
-    // ---
-    // -------------------------------------------------------------------------
-    internal fun parseExa(raw: String): List<SearchResult> {
-        // Fallback if Exa ever returns JSON
+    internal fun parseUniversal(raw: String, source: SourceBadge): List<SearchResult> {
+        val fromJson = parseGenericJsonResults(raw, source)
+        if (fromJson.isNotEmpty()) return fromJson
+        val fromExa = parseExa(raw, source)
+        if (fromExa.isNotEmpty()) return fromExa
+        val fromMd = parseMarkdownResults(raw, source)
+        if (fromMd.isNotEmpty()) return fromMd
+        // Last resort: extract bare markdown links [title](https://...)
+        val linkRegex = Regex("\\[([^\\]]{2,140})]\\((https?://[^\\s\\)]+)\\)")
+        return linkRegex.findAll(raw).take(12).mapIndexed { idx, m ->
+            SearchResult(
+                title = cleanTitle(m.groupValues[1]),
+                url = m.groupValues[2],
+                snippet = "",
+                source = source,
+                rank = idx
+            )
+        }.toList()
+    }
+
+    internal fun parseExa(raw: String, source: SourceBadge = SearchProvider.EXA.toSourceBadge()): List<SearchResult> {
         if (raw.trimStart().startsWith("{") || raw.trimStart().startsWith("[")) {
-            val fromJson = parseGenericJsonResults(raw, SearchProvider.EXA)
+            val fromJson = parseGenericJsonResults(raw, source)
             if (fromJson.isNotEmpty()) return fromJson
         }
 
         val blocks = raw.split(Regex("(?m)^---\\s*$"))
-            .flatMap { block ->
-                // Also handle cases where blocks are separated directly by a new Title: line
-                block.split(Regex("(?m)(?=^Title:\\s)"))
-            }
+            .flatMap { block -> block.split(Regex("(?m)(?=^Title:\\s)")) }
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 
@@ -125,17 +158,13 @@ object SearchAdapters {
                             published = formatShortDate(value)
                         }
                     }
-                    !inHighlights && trimmed.startsWith("Author:", ignoreCase = true) -> {
-                        // skip author line in snippet
-                    }
+                    !inHighlights && trimmed.startsWith("Author:", ignoreCase = true) -> Unit
                     !inHighlights && (trimmed.startsWith("Highlights:", ignoreCase = true) || trimmed.startsWith("Text:", ignoreCase = true)) -> {
                         inHighlights = true
                         val inlineText = trimmed.substringAfter(":").trim()
                         if (inlineText.isNotEmpty()) snippetLines.add(inlineText)
                     }
-                    inHighlights -> {
-                        snippetLines.add(line)
-                    }
+                    inHighlights -> snippetLines.add(line)
                 }
             }
 
@@ -145,7 +174,7 @@ object SearchAdapters {
                         title = cleanTitle(title.ifEmpty { url }),
                         url = url,
                         snippet = cleanSnippet(snippetLines.joinToString("\n")),
-                        provider = SearchProvider.EXA,
+                        source = source,
                         publishedDate = published,
                         rank = results.size
                     )
@@ -155,48 +184,27 @@ object SearchAdapters {
         return results
     }
 
-    // -------------------------------------------------------------------------
-    // 2. Firecrawl MCP Parser
-    // Standard JSON: { success: true, data: { web: [{ title, url, description, ... }] } }
-    // -------------------------------------------------------------------------
-    internal fun parseFirecrawl(raw: String): List<SearchResult> {
-        val fromJson = parseGenericJsonResults(raw, SearchProvider.FIRECRAWL)
+    internal fun parseFirecrawl(raw: String, source: SourceBadge = SearchProvider.FIRECRAWL.toSourceBadge()): List<SearchResult> {
+        val fromJson = parseGenericJsonResults(raw, source)
         if (fromJson.isNotEmpty()) return fromJson
-        // Fallback: markdown/text list
-        return parseMarkdownResults(raw, SearchProvider.FIRECRAWL)
+        return parseMarkdownResults(raw, source)
     }
 
-    // -------------------------------------------------------------------------
-    // 3. AnySearch MCP Parser
-    // Format:
-    // ## Search Results (3 results, 1056ms)
-    // ### 1. Title
-    // - **URL**: https://...
-    // - **Published**: 2025-07-23T00:00:00Z
-    // - Snippet text...
-    // ```yaml
-    // request_id: ...
-    // ```
-    // -------------------------------------------------------------------------
-    internal fun parseAnySearch(raw: String): List<SearchResult> {
+    internal fun parseAnySearch(raw: String, source: SourceBadge = SearchProvider.ANYSEARCH.toSourceBadge()): List<SearchResult> {
         if (raw.trimStart().startsWith("{") || raw.trimStart().startsWith("[")) {
-            val fromJson = parseGenericJsonResults(raw, SearchProvider.ANYSEARCH)
+            val fromJson = parseGenericJsonResults(raw, source)
             if (fromJson.isNotEmpty()) return fromJson
         }
-        return parseMarkdownResults(raw, SearchProvider.ANYSEARCH)
+        return parseMarkdownResults(raw, source)
     }
 
-    // -------------------------------------------------------------------------
-    // 4. Keenable MCP Parser
-    // JSON with output_format="json": { session_id, query, results: [{ title, url, snippet, ... }] }
-    // -------------------------------------------------------------------------
-    internal fun parseKeenable(raw: String): List<SearchResult> {
-        val fromJson = parseGenericJsonResults(raw, SearchProvider.KEENABLE)
+    internal fun parseKeenable(raw: String, source: SourceBadge = SearchProvider.KEENABLE.toSourceBadge()): List<SearchResult> {
+        val fromJson = parseGenericJsonResults(raw, source)
         if (fromJson.isNotEmpty()) return fromJson
-        return parseMarkdownResults(raw, SearchProvider.KEENABLE)
+        return parseMarkdownResults(raw, source)
     }
 
-    private fun parseGenericJsonResults(raw: String, provider: SearchProvider): List<SearchResult> {
+    private fun parseGenericJsonResults(raw: String, source: SourceBadge): List<SearchResult> {
         val trimmed = raw.trim()
         val array = runCatching {
             when {
@@ -242,7 +250,7 @@ object SearchAdapters {
                     title = cleanTitle(title),
                     url = url,
                     snippet = cleanSnippet(snippet),
-                    provider = provider,
+                    source = source,
                     publishedDate = published,
                     rank = results.size
                 )
@@ -251,8 +259,7 @@ object SearchAdapters {
         return results
     }
 
-    private fun parseMarkdownResults(raw: String, provider: SearchProvider): List<SearchResult> {
-        // Strip trailing yaml/json fenced metadata block (e.g. AnySearch request_id)
+    private fun parseMarkdownResults(raw: String, source: SourceBadge): List<SearchResult> {
         val cleanedRaw = raw.replace(Regex("```[a-zA-Z]*\\s*[\\s\\S]*?```"), "").trim()
         val sections = cleanedRaw.split(Regex("(?m)(?=^###\\s+\\d+\\.)"))
             .map { it.trim() }
@@ -295,7 +302,7 @@ object SearchAdapters {
                         title = cleanTitle(title.ifEmpty { url }),
                         url = url,
                         snippet = cleanSnippet(snippetParts.joinToString(" ")),
-                        provider = provider,
+                        source = source,
                         publishedDate = published,
                         rank = results.size
                     )
@@ -319,9 +326,7 @@ object SearchAdapters {
 
     internal fun cleanSnippet(raw: String, maxChars: Int = 260): String {
         if (raw.isBlank()) return ""
-        // Replace markdown links [text](url) -> text
         var text = raw.replace(Regex("\\[([^\\]]+)]\\([^)]+\\)"), "$1")
-        // Drop standalone markdown headings and bullet navigation clutter when short lines repeat
         val usefulLines = text.lines()
             .map { it.trim() }
             .filter { line ->

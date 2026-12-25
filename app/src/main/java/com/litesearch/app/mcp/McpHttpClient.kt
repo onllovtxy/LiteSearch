@@ -24,15 +24,18 @@ data class McpToolCallResult(
     val isError: Boolean
 )
 
-data class McpHealthResult(
-    val latencyMs: Long,
-    val toolNames: List<String>
+data class McpToolInfo(
+    val name: String,
+    val propertyNames: List<String>,
+    val requiredNames: List<String>
 )
 
-/**
- * Lightweight MCP Streamable HTTP (2025-03-26) client using Android's built-in HttpURLConnection.
- * Supports both application/json and text/event-stream (SSE) responses, plus mcp-session-id handshakes.
- */
+data class McpHealthResult(
+    val latencyMs: Long,
+    val toolNames: List<String>,
+    val tools: List<McpToolInfo> = emptyList()
+)
+
 object McpHttpClient {
 
     private const val PROTOCOL_VERSION = "2025-03-26"
@@ -47,23 +50,13 @@ object McpHttpClient {
         val sessionId = initializeSession(endpointUrl, extraHeaders)
         sendInitializedNotification(endpointUrl, extraHeaders, sessionId)
 
-        val listBody = JSONObject().apply {
-            put("jsonrpc", "2.0")
-            put("id", 2)
-            put("method", "tools/list")
-            put("params", JSONObject())
-        }
-        val response = postJsonRpc(endpointUrl, listBody, extraHeaders, sessionId)
-        val resultObj = extractJsonRpcResult(response, expectedId = 2)
-        val toolsArr = resultObj.optJSONArray("tools") ?: JSONArray()
-        val names = buildList {
-            for (i in 0 until toolsArr.length()) {
-                val name = toolsArr.optJSONObject(i)?.optString("name").orEmpty()
-                if (name.isNotEmpty()) add(name)
-            }
-        }
+        val tools = fetchTools(endpointUrl, extraHeaders, sessionId)
         val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
-        McpHealthResult(latencyMs = elapsedMs, toolNames = names)
+        McpHealthResult(
+            latencyMs = elapsedMs,
+            toolNames = tools.map { it.name },
+            tools = tools
+        )
     }
 
     suspend fun callTool(
@@ -77,10 +70,112 @@ object McpHttpClient {
         coroutineContext.ensureActive()
         sendInitializedNotification(endpointUrl, extraHeaders, sessionId)
         coroutineContext.ensureActive()
+        invokeTool(endpointUrl, toolName, arguments, extraHeaders, sessionId)
+    }
 
-        val callBody = JSONObject().apply {
+    /**
+     * Auto-discovers a search tool on a custom MCP server if [preferredToolName] is blank,
+     * builds compatible query arguments from its JSON schema, and calls it in one session.
+     */
+    suspend fun callCustomSearchTool(
+        endpointUrl: String,
+        preferredToolName: String,
+        query: String,
+        maxResults: Int,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): McpToolCallResult = withContext(Dispatchers.IO) {
+        coroutineContext.ensureActive()
+        val sessionId = initializeSession(endpointUrl, extraHeaders)
+        coroutineContext.ensureActive()
+        sendInitializedNotification(endpointUrl, extraHeaders, sessionId)
+        coroutineContext.ensureActive()
+
+        val tools = fetchTools(endpointUrl, extraHeaders, sessionId)
+        val chosenTool = if (preferredToolName.isNotBlank()) {
+            tools.firstOrNull { it.name == preferredToolName.trim() }
+                ?: McpToolInfo(preferredToolName.trim(), listOf("query"), listOf("query"))
+        } else {
+            tools.firstOrNull { it.name.contains("search", ignoreCase = true) && !it.name.contains("batch", ignoreCase = true) }
+                ?: tools.firstOrNull { it.name.contains("search", ignoreCase = true) }
+                ?: tools.firstOrNull()
+                ?: throw McpException("未发现可用工具")
+        }
+
+        val props = chosenTool.propertyNames.toSet()
+        val args = JSONObject()
+        val queryParam = listOf("query", "q", "search_query", "keyword", "keywords", "text", "prompt")
+            .firstOrNull { it in props }
+            ?: chosenTool.requiredNames.firstOrNull()
+            ?: "query"
+        args.put(queryParam, query)
+
+        when {
+            "max_results" in props -> args.put("max_results", maxResults)
+            "numResults" in props -> args.put("numResults", maxResults)
+            "limit" in props -> args.put("limit", maxResults)
+            "count" in props -> args.put("count", maxResults)
+        }
+        if ("objective" in props && "objective" in chosenTool.requiredNames) {
+            args.put("objective", "Find relevant web pages for: $query")
+        }
+        if ("output_format" in props) {
+            args.put("output_format", "json")
+        }
+
+        invokeTool(endpointUrl, chosenTool.name, args, extraHeaders, sessionId)
+    }
+
+    private fun fetchTools(
+        endpointUrl: String,
+        extraHeaders: Map<String, String>,
+        sessionId: String?
+    ): List<McpToolInfo> {
+        val listBody = JSONObject().apply {
             put("jsonrpc", "2.0")
             put("id", 2)
+            put("method", "tools/list")
+            put("params", JSONObject())
+        }
+        val response = postJsonRpc(endpointUrl, listBody, extraHeaders, sessionId)
+        val resultObj = extractJsonRpcResult(response, expectedId = 2)
+        val toolsArr = resultObj.optJSONArray("tools") ?: JSONArray()
+        return buildList {
+            for (i in 0 until toolsArr.length()) {
+                val obj = toolsArr.optJSONObject(i) ?: continue
+                val name = obj.optString("name").orEmpty()
+                if (name.isEmpty()) continue
+                val schema = obj.optJSONObject("inputSchema")
+                val propsObj = schema?.optJSONObject("properties")
+                val propNames = buildList {
+                    if (propsObj != null) {
+                        val keys = propsObj.keys()
+                        while (keys.hasNext()) add(keys.next())
+                    }
+                }
+                val reqArr = schema?.optJSONArray("required")
+                val reqNames = buildList {
+                    if (reqArr != null) {
+                        for (j in 0 until reqArr.length()) {
+                            val r = reqArr.optString(j)
+                            if (r.isNotEmpty()) add(r)
+                        }
+                    }
+                }
+                add(McpToolInfo(name = name, propertyNames = propNames, requiredNames = reqNames))
+            }
+        }
+    }
+
+    private fun invokeTool(
+        endpointUrl: String,
+        toolName: String,
+        arguments: JSONObject,
+        extraHeaders: Map<String, String>,
+        sessionId: String?
+    ): McpToolCallResult {
+        val callBody = JSONObject().apply {
+            put("jsonrpc", "2.0")
+            put("id", 3)
             put("method", "tools/call")
             put("params", JSONObject().apply {
                 put("name", toolName)
@@ -88,7 +183,7 @@ object McpHttpClient {
             })
         }
         val response = postJsonRpc(endpointUrl, callBody, extraHeaders, sessionId)
-        val resultObj = extractJsonRpcResult(response, expectedId = 2)
+        val resultObj = extractJsonRpcResult(response, expectedId = 3)
         val isError = resultObj.optBoolean("isError", false)
         val contentArr = resultObj.optJSONArray("content")
         val combinedText = buildString {
@@ -103,7 +198,7 @@ object McpHttpClient {
                 }
             }
         }
-        McpToolCallResult(text = combinedText, isError = isError)
+        return McpToolCallResult(text = combinedText, isError = isError)
     }
 
     private fun initializeSession(
@@ -119,12 +214,11 @@ object McpHttpClient {
                 put("capabilities", JSONObject())
                 put("clientInfo", JSONObject().apply {
                     put("name", "litesearch-android")
-                    put("version", "1.0.0")
+                    put("version", "1.0.2")
                 })
             })
         }
         val response = postJsonRpc(endpointUrl, initBody, extraHeaders, sessionId = null)
-        // Verify initialize didn't return a JSON-RPC error
         extractJsonRpcResult(response, expectedId = 1)
         return response.sessionId
     }
@@ -192,15 +286,15 @@ object McpHttpClient {
                 val isAuth = code == 401 || code == 403
                 val detail = extractErrorSnippet(bodyText)
                 val msg = when {
-                    code == 401 || code == 403 -> "认证失败 ($code)${if (detail.isNotEmpty()) ": $detail" else ""}"
-                    code == 429 -> "请求过于频繁 (429)，可配置 API Key 提高限额"
+                    code == 401 || code == 403 -> "认证失败 ($code)"
+                    code == 429 -> "限流 (429)"
                     else -> "HTTP $code${if (detail.isNotEmpty()) ": $detail" else ""}"
                 }
                 throw McpException(msg, httpStatus = code, isAuthError = isAuth)
             }
 
             if (expectPayload && bodyText.isBlank()) {
-                throw McpException("服务返回空响应")
+                throw McpException("空响应")
             }
 
             return RawHttpResponse(
@@ -226,7 +320,7 @@ object McpHttpClient {
     private fun extractJsonRpcResult(response: RawHttpResponse, expectedId: Int): JSONObject {
         val messages = parseJsonRpcMessages(response.body, response.contentType)
         if (messages.isEmpty()) {
-            throw McpException("无法解析 MCP 响应")
+            throw McpException("解析失败")
         }
 
         val target = messages.firstOrNull { it.optInt("id", -1) == expectedId }
@@ -239,23 +333,21 @@ object McpHttpClient {
             val isAuth = errMsg.contains("key", ignoreCase = true) ||
                 errMsg.contains("auth", ignoreCase = true) ||
                 errMsg.contains("token", ignoreCase = true)
-            throw McpException(errMsg.ifEmpty { "MCP 返回未知错误" }, isAuthError = isAuth)
+            throw McpException(errMsg.ifEmpty { "MCP 错误" }, isAuthError = isAuth)
         }
 
         return target.optJSONObject("result")
-            ?: throw McpException("MCP 响应缺少 result 字段")
+            ?: throw McpException("缺少 result")
     }
 
     internal fun parseJsonRpcMessages(body: String, contentType: String): List<JSONObject> {
         val trimmed = body.trim()
         if (trimmed.isEmpty()) return emptyList()
 
-        // Direct JSON response
         if (trimmed.startsWith("{") && !contentType.contains("text/event-stream", ignoreCase = true)) {
             return runCatching { listOf(JSONObject(trimmed)) }.getOrDefault(emptyList())
         }
 
-        // SSE (text/event-stream) response: blocks separated by blank lines, each with one or more `data:` lines
         val results = mutableListOf<JSONObject>()
         val blocks = trimmed.split(Regex("\\r?\\n\\r?\\n"))
         for (block in blocks) {
@@ -283,6 +375,6 @@ object McpHttpClient {
             obj.optString("message").takeIf { it.isNotBlank() }?.let { return it }
             obj.optString("error").takeIf { it.isNotBlank() }?.let { return it }
         }
-        return trimmed.replace(Regex("\\s+"), " ").take(140)
+        return trimmed.replace(Regex("\\s+"), " ").take(100)
     }
 }

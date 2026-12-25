@@ -1,10 +1,8 @@
 package com.litesearch.app.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,13 +12,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -35,19 +34,21 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.litesearch.app.data.CustomMcpEngine
+import com.litesearch.app.data.CustomWebEngine
 import com.litesearch.app.data.ProviderConfig
 import com.litesearch.app.data.ProviderTestState
 import com.litesearch.app.data.SearchProvider
@@ -56,14 +57,20 @@ import com.litesearch.app.data.SearchProvider
 @Composable
 fun ProvidersSheet(
     configs: Map<SearchProvider, ProviderConfig>,
-    testStates: Map<SearchProvider, ProviderTestState>,
-    editingProvider: SearchProvider?,
+    customMcpEngines: List<CustomMcpEngine>,
+    customWebEngines: List<CustomWebEngine>,
+    testStates: Map<String, ProviderTestState>,
+    editorState: ProviderEditorState,
     onDismiss: () -> Unit,
-    onSelectProvider: (SearchProvider) -> Unit,
-    onCloseEdit: () -> Unit,
-    onSaveConfig: (ProviderConfig) -> Unit,
-    onTestProvider: (SearchProvider, ProviderConfig?) -> Unit,
-    onTestAll: () -> Unit,
+    onOpenEditor: (ProviderEditorState) -> Unit,
+    onCloseEditor: () -> Unit,
+    onSaveBuiltIn: (ProviderConfig) -> Unit,
+    onTestBuiltIn: (SearchProvider, ProviderConfig) -> Unit,
+    onSaveCustomWeb: (String?, String, String) -> Unit,
+    onDeleteCustomWeb: (String) -> Unit,
+    onSaveCustomMcp: (String?, String, String, String, String, Boolean) -> Unit,
+    onDeleteCustomMcp: (String) -> Unit,
+    onTestCustomMcp: (String, String, String) -> Unit,
     onOpenUrl: (String) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -77,6 +84,7 @@ fun ProvidersSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 18.dp)
         ) {
@@ -90,17 +98,22 @@ fun ProvidersSheet(
                     style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                TextButton(onClick = onTestAll) {
-                    Text(
-                        text = "测试",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
+                IconButton(
+                    onClick = { onOpenEditor(ProviderEditorState.AddPicker) },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
+            // Built-in 4 MCP Providers (ultra-clean: icon + name only)
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -110,15 +123,22 @@ fun ProvidersSheet(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SearchProvider.entries.forEachIndexed { index, provider ->
                         val cfg = configs[provider] ?: ProviderConfig(provider)
-                        val testState = testStates[provider] ?: ProviderTestState.NotTested
-
-                        ProviderListRow(
-                            provider = provider,
-                            config = cfg,
-                            testState = testState,
-                            onClick = { onSelectProvider(provider) }
-                        )
-
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenEditor(ProviderEditorState.BuiltInMcp(provider)) }
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .alpha(if (cfg.enabled) 1f else 0.42f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ProviderAvatar(provider = provider, size = 34.dp)
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Text(
+                                text = provider.displayName,
+                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                         if (index < SearchProvider.entries.lastIndex) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 64.dp, end = 16.dp),
@@ -129,128 +149,129 @@ fun ProvidersSheet(
                     }
                 }
             }
+
+            // Custom MCP & Web Engines (shown only if user has added any)
+            if (customMcpEngines.isNotEmpty() || customWebEngines.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        val totalCustom = customMcpEngines.size + customWebEngines.size
+                        var rowIdx = 0
+
+                        customMcpEngines.forEach { engine ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpenEditor(ProviderEditorState.CustomMcp(engine)) }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                                    .alpha(if (engine.enabled) 1f else 0.42f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CustomMcpAvatar(size = 34.dp)
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Text(
+                                    text = engine.name,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            rowIdx++
+                            if (rowIdx < totalCustom) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 64.dp, end = 16.dp),
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant
+                                )
+                            }
+                        }
+
+                        customWebEngines.forEach { engine ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpenEditor(ProviderEditorState.CustomWeb(engine)) }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CustomWebAvatar(size = 34.dp)
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Text(
+                                    text = engine.name,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            rowIdx++
+                            if (rowIdx < totalCustom) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 64.dp, end = 16.dp),
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
-    if (editingProvider != null) {
-        val currentConfig = configs[editingProvider] ?: ProviderConfig(editingProvider)
-        val currentTest = testStates[editingProvider] ?: ProviderTestState.NotTested
-        ProviderEditDialog(
-            config = currentConfig,
-            testState = currentTest,
-            onDismiss = onCloseEdit,
-            onSave = onSaveConfig,
-            onTest = { draft -> onTestProvider(editingProvider, draft) },
-            onOpenPortal = { onOpenUrl(editingProvider.keyPortalUrl) }
-        )
-    }
-}
-
-@Composable
-private fun ProviderListRow(
-    provider: SearchProvider,
-    config: ProviderConfig,
-    testState: ProviderTestState,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-            .alpha(if (config.enabled) 1f else 0.45f),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        ProviderAvatar(provider = provider, size = 34.dp)
-        Spacer(modifier = Modifier.width(14.dp))
-
-        Text(
-            text = provider.displayName,
-            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f)
-        )
-
-        StatusPill(config = config, testState = testState)
-
-        Spacer(modifier = Modifier.width(4.dp))
-
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-            modifier = Modifier.size(19.dp)
-        )
-    }
-}
-
-@Composable
-private fun StatusPill(
-    config: ProviderConfig,
-    testState: ProviderTestState
-) {
-    val (label, textColor, bgColor) = when {
-        !config.enabled -> Triple(
-            "Off",
-            MaterialTheme.colorScheme.onSurfaceVariant,
-            MaterialTheme.colorScheme.surfaceVariant
-        )
-        testState is ProviderTestState.Testing -> Triple(
-            "…",
-            MaterialTheme.colorScheme.onSurfaceVariant,
-            MaterialTheme.colorScheme.surfaceVariant
-        )
-        testState is ProviderTestState.Connected -> Triple(
-            "${testState.latencyMs}ms",
-            Color(0xFF15803D),
-            Color(0xFFDCFCE7)
-        )
-        testState is ProviderTestState.NeedsKey -> Triple(
-            "Key",
-            Color(0xFFC2410C),
-            Color(0xFFFFEDD5)
-        )
-        testState is ProviderTestState.Failed -> Triple(
-            "Error",
-            Color(0xFFB91C1C),
-            Color(0xFFFEE2E2)
-        )
-        else -> Triple(
-            "Not tested",
-            MaterialTheme.colorScheme.onSurfaceVariant,
-            MaterialTheme.colorScheme.surfaceVariant
-        )
-    }
-
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(bgColor)
-            .padding(horizontal = 10.dp, vertical = 4.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            if (testState is ProviderTestState.Testing) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(10.dp),
-                    strokeWidth = 1.5.dp,
-                    color = textColor
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = textColor,
-                maxLines = 1
+    when (editorState) {
+        ProviderEditorState.None -> Unit
+        is ProviderEditorState.BuiltInMcp -> {
+            val currentConfig = configs[editorState.provider] ?: ProviderConfig(editorState.provider)
+            val currentTest = testStates[editorState.provider.sourceId] ?: ProviderTestState.NotTested
+            BuiltInProviderEditDialog(
+                config = currentConfig,
+                testState = currentTest,
+                onDismiss = onCloseEditor,
+                onSave = onSaveBuiltIn,
+                onTest = { draft -> onTestBuiltIn(editorState.provider, draft) },
+                onOpenPortal = { onOpenUrl(editorState.provider.keyPortalUrl) }
+            )
+        }
+        ProviderEditorState.AddPicker -> {
+            AddCustomEngineDialog(
+                testState = testStates["cmcp:new"] ?: ProviderTestState.NotTested,
+                onDismiss = onCloseEditor,
+                onSaveWeb = { name, url -> onSaveCustomWeb(null, name, url) },
+                onSaveMcp = { name, endpoint, key, tool -> onSaveCustomMcp(null, name, endpoint, key, tool, true) },
+                onTestMcp = { endpoint, key -> onTestCustomMcp("cmcp:new", endpoint, key) }
+            )
+        }
+        is ProviderEditorState.CustomWeb -> {
+            val engine = editorState.engine
+            CustomWebEditDialog(
+                engine = engine,
+                onDismiss = onCloseEditor,
+                onSave = { name, url -> onSaveCustomWeb(engine?.id, name, url) },
+                onDelete = engine?.let { e -> { onDeleteCustomWeb(e.id) } }
+            )
+        }
+        is ProviderEditorState.CustomMcp -> {
+            val engine = editorState.engine
+            val testKey = if (engine != null) "cmcp:${engine.id}" else "cmcp:new"
+            CustomMcpEditDialog(
+                engine = engine,
+                testState = testStates[testKey] ?: ProviderTestState.NotTested,
+                onDismiss = onCloseEditor,
+                onSave = { name, endpoint, key, tool, enabled ->
+                    onSaveCustomMcp(engine?.id, name, endpoint, key, tool, enabled)
+                },
+                onDelete = engine?.let { e -> { onDeleteCustomMcp(e.id) } },
+                onTest = { endpoint, key -> onTestCustomMcp(testKey, endpoint, key) }
             )
         }
     }
 }
 
 @Composable
-private fun ProviderEditDialog(
+private fun BuiltInProviderEditDialog(
     config: ProviderConfig,
     testState: ProviderTestState,
     onDismiss: () -> Unit,
@@ -338,40 +359,13 @@ private fun ProviderEditDialog(
                     }
                 }
 
-                when (testState) {
-                    is ProviderTestState.Connected -> {
-                        Text(
-                            text = "OK · ${testState.latencyMs}ms",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color(0xFF15803D)
-                        )
-                    }
-                    is ProviderTestState.NeedsKey -> {
-                        Text(
-                            text = "Key",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color(0xFFC2410C)
-                        )
-                    }
-                    is ProviderTestState.Failed -> {
-                        Text(
-                            text = "Error",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                    else -> Unit
-                }
+                TestStateLine(testState)
             }
         },
         dismissButton = {
             Row {
-                TextButton(onClick = { onTest(draft) }) {
-                    Text("测试")
-                }
-                TextButton(onClick = onDismiss) {
-                    Text("取消")
-                }
+                TextButton(onClick = { onTest(draft) }) { Text("测试") }
+                TextButton(onClick = onDismiss) { Text("取消") }
             }
         },
         confirmButton = {
@@ -380,4 +374,366 @@ private fun ProviderEditDialog(
             }
         }
     )
+}
+
+@Composable
+private fun AddCustomEngineDialog(
+    testState: ProviderTestState,
+    onDismiss: () -> Unit,
+    onSaveWeb: (String, String) -> Unit,
+    onSaveMcp: (String, String, String, String) -> Unit,
+    onTestMcp: (String, String) -> Unit
+) {
+    var mode by remember { mutableIntStateOf(0) } // 0 = Web, 1 = MCP
+    var name by remember { mutableStateOf("") }
+    var webUrl by remember { mutableStateOf("") }
+    var mcpEndpoint by remember { mutableStateOf("") }
+    var mcpKey by remember { mutableStateOf("") }
+    var mcpTool by remember { mutableStateOf("") }
+    var showKey by remember { mutableStateOf(false) }
+
+    val canSave = if (mode == 0) {
+        name.isNotBlank() && webUrl.isNotBlank()
+    } else {
+        name.isNotBlank() && mcpEndpoint.isNotBlank()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ModeToggleChip(
+                    label = "网页",
+                    selected = mode == 0,
+                    onClick = { mode = 0 },
+                    modifier = Modifier.weight(1f)
+                )
+                ModeToggleChip(
+                    label = "MCP",
+                    selected = mode == 1,
+                    onClick = { mode = 1 },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (mode == 0) {
+                    OutlinedTextField(
+                        value = webUrl,
+                        onValueChange = { webUrl = it },
+                        label = { Text("URL") },
+                        placeholder = { Text("https://...?q=%s") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = mcpEndpoint,
+                        onValueChange = { mcpEndpoint = it },
+                        label = { Text("Endpoint") },
+                        placeholder = { Text("https://.../mcp") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = mcpKey,
+                        onValueChange = { mcpKey = it },
+                        label = { Text("API Key") },
+                        singleLine = true,
+                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showKey = !showKey }) {
+                                Icon(
+                                    imageVector = if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = mcpTool,
+                        onValueChange = { mcpTool = it },
+                        label = { Text("Tool") },
+                        placeholder = { Text("自动") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TestStateLine(testState)
+                }
+            }
+        },
+        dismissButton = {
+            Row {
+                if (mode == 1 && mcpEndpoint.isNotBlank()) {
+                    TextButton(onClick = { onTestMcp(mcpEndpoint, mcpKey) }) { Text("测试") }
+                }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = canSave,
+                onClick = {
+                    if (mode == 0) {
+                        onSaveWeb(name, webUrl)
+                    } else {
+                        onSaveMcp(name, mcpEndpoint, mcpKey, mcpTool)
+                    }
+                }
+            ) {
+                Text("添加", fontWeight = FontWeight.SemiBold)
+            }
+        }
+    )
+}
+
+@Composable
+private fun CustomWebEditDialog(
+    engine: CustomWebEngine?,
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit,
+    onDelete: (() -> Unit)?
+) {
+    var name by remember(engine) { mutableStateOf(engine?.name.orEmpty()) }
+    var url by remember(engine) { mutableStateOf(engine?.urlTemplate.orEmpty()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CustomWebAvatar(size = 28.dp)
+                Text(
+                    text = engine?.name ?: "网页",
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("URL") },
+                    placeholder = { Text("https://...?q=%s") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        dismissButton = {
+            Row {
+                if (onDelete != null) {
+                    TextButton(onClick = onDelete) {
+                        Text("删除", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank() && url.isNotBlank(),
+                onClick = { onSave(name, url) }
+            ) {
+                Text("保存", fontWeight = FontWeight.SemiBold)
+            }
+        }
+    )
+}
+
+@Composable
+private fun CustomMcpEditDialog(
+    engine: CustomMcpEngine?,
+    testState: ProviderTestState,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, String, Boolean) -> Unit,
+    onDelete: (() -> Unit)?,
+    onTest: (String, String) -> Unit
+) {
+    var enabled by remember(engine) { mutableStateOf(engine?.enabled ?: true) }
+    var name by remember(engine) { mutableStateOf(engine?.name.orEmpty()) }
+    var endpoint by remember(engine) { mutableStateOf(engine?.endpointUrl.orEmpty()) }
+    var apiKey by remember(engine) { mutableStateOf(engine?.apiKey.orEmpty()) }
+    var toolName by remember(engine) { mutableStateOf(engine?.toolName.orEmpty()) }
+    var showKey by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CustomMcpAvatar(size = 28.dp)
+                    Text(
+                        text = engine?.name ?: "MCP",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = { enabled = it }
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = endpoint,
+                    onValueChange = { endpoint = it },
+                    label = { Text("Endpoint") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = { apiKey = it },
+                    label = { Text("API Key") },
+                    singleLine = true,
+                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showKey = !showKey }) {
+                            Icon(
+                                imageVector = if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = toolName,
+                    onValueChange = { toolName = it },
+                    label = { Text("Tool") },
+                    placeholder = { Text("自动") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TestStateLine(testState)
+            }
+        },
+        dismissButton = {
+            Row {
+                if (onDelete != null) {
+                    TextButton(onClick = onDelete) {
+                        Text("删除", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                if (endpoint.isNotBlank()) {
+                    TextButton(onClick = { onTest(endpoint, apiKey) }) { Text("测试") }
+                }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank() && endpoint.isNotBlank(),
+                onClick = { onSave(name, endpoint, apiKey, toolName, enabled) }
+            ) {
+                Text("保存", fontWeight = FontWeight.SemiBold)
+            }
+        }
+    )
+}
+
+@Composable
+private fun ModeToggleChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun TestStateLine(testState: ProviderTestState) {
+    when (testState) {
+        is ProviderTestState.Testing -> {
+            Text(
+                text = "…",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        is ProviderTestState.Connected -> {
+            Text(
+                text = "OK · ${testState.latencyMs}ms",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFF15803D)
+            )
+        }
+        is ProviderTestState.NeedsKey -> {
+            Text(
+                text = "Key",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFFC2410C)
+            )
+        }
+        is ProviderTestState.Failed -> {
+            Text(
+                text = testState.message,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+        ProviderTestState.NotTested -> Unit
+    }
 }

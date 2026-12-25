@@ -63,6 +63,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,10 +82,13 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.litesearch.app.data.CustomMcpEngine
+import com.litesearch.app.data.CustomWebEngine
 import com.litesearch.app.data.MergedSearchResult
 import com.litesearch.app.data.ProviderRunState
 import com.litesearch.app.data.SearchProvider
-import com.litesearch.app.data.SearchScope
+import com.litesearch.app.data.SearchTarget
+import com.litesearch.app.data.WebSearchEngine
 import kotlinx.coroutines.launch
 
 @Composable
@@ -112,10 +116,9 @@ fun SearchScreen(viewModel: SearchViewModel) {
         scope.launch { snackbarHostState.showSnackbar("已复制") }
     }
 
-    // In-App WebView overlay takes full screen when active
     val browserUrl = state.activeBrowserUrl
     if (browserUrl != null) {
-        androidx.compose.runtime.key(browserUrl) {
+        key(browserUrl) {
             InAppBrowserScreen(
                 url = browserUrl,
                 onClose = viewModel::closeInAppBrowser,
@@ -156,7 +159,7 @@ fun SearchScreen(viewModel: SearchViewModel) {
                         keyboard?.hide()
                         viewModel.submitSearch()
                     },
-                    onSelectScope = viewModel::selectScope,
+                    onSelectTarget = viewModel::selectTarget,
                     onHistoryClick = { q ->
                         keyboard?.hide()
                         viewModel.submitSearch(q)
@@ -176,9 +179,18 @@ fun SearchScreen(viewModel: SearchViewModel) {
                         keyboard?.hide()
                         viewModel.submitSearch()
                     },
-                    onSelectScope = viewModel::selectScope,
-                    onRetryProvider = viewModel::retryProvider,
-                    onConfigureProvider = viewModel::openProviderConfig,
+                    onSelectTarget = viewModel::selectTarget,
+                    onRetry = viewModel::retryCurrentTarget,
+                    onConfigureTarget = { target ->
+                        when (target) {
+                            is SearchTarget.BuiltInMcp -> viewModel.openEditor(ProviderEditorState.BuiltInMcp(target.provider))
+                            is SearchTarget.CustomMcp -> {
+                                val engine = state.customMcpEngines.firstOrNull { it.id == target.id }
+                                viewModel.openEditor(ProviderEditorState.CustomMcp(engine))
+                            }
+                            else -> viewModel.openProvidersSheet()
+                        }
+                    },
                     onOpenSettings = viewModel::openProvidersSheet,
                     onOpenUrl = openInApp,
                     onCopyUrl = copyUrl
@@ -190,14 +202,20 @@ fun SearchScreen(viewModel: SearchViewModel) {
     if (state.showProvidersSheet) {
         ProvidersSheet(
             configs = state.providerConfigs,
+            customMcpEngines = state.customMcpEngines,
+            customWebEngines = state.customWebEngines,
             testStates = state.testStates,
-            editingProvider = state.editingProvider,
+            editorState = state.editorState,
             onDismiss = viewModel::closeProvidersSheet,
-            onSelectProvider = viewModel::openProviderConfig,
-            onCloseEdit = viewModel::closeProviderConfig,
-            onSaveConfig = viewModel::saveProviderConfig,
-            onTestProvider = viewModel::testProvider,
-            onTestAll = viewModel::testAllProviders,
+            onOpenEditor = viewModel::openEditor,
+            onCloseEditor = viewModel::closeEditor,
+            onSaveBuiltIn = viewModel::saveBuiltInProviderConfig,
+            onTestBuiltIn = viewModel::testBuiltInProvider,
+            onSaveCustomWeb = viewModel::saveCustomWebEngine,
+            onDeleteCustomWeb = viewModel::deleteCustomWebEngine,
+            onSaveCustomMcp = viewModel::saveCustomMcpEngine,
+            onDeleteCustomMcp = viewModel::deleteCustomMcpEngine,
+            onTestCustomMcp = viewModel::testCustomMcp,
             onOpenUrl = { url ->
                 viewModel.closeProvidersSheet()
                 viewModel.openInAppUrl(url)
@@ -211,7 +229,7 @@ private fun HomeSearchLayout(
     state: SearchUiState,
     onQueryChange: (String) -> Unit,
     onSubmit: () -> Unit,
-    onSelectScope: (SearchScope) -> Unit,
+    onSelectTarget: (SearchTarget) -> Unit,
     onHistoryClick: (String) -> Unit,
     onClearHistory: () -> Unit,
     onOpenSettings: () -> Unit
@@ -223,7 +241,6 @@ private fun HomeSearchLayout(
             .navigationBarsPadding()
             .padding(horizontal = 20.dp)
     ) {
-        // Minimal icon-only top right settings trigger
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -240,7 +257,6 @@ private fun HomeSearchLayout(
             }
         }
 
-        // Push search bar halfway further down into lower-third thumb zone (~72%)
         Spacer(modifier = Modifier.weight(2.2f))
 
         Box(
@@ -258,10 +274,13 @@ private fun HomeSearchLayout(
 
         SearchInputBar(
             value = state.queryInput,
-            selectedScope = state.selectedScope,
+            selectedTarget = state.selectedTarget,
+            placeholder = if (state.selectedTarget == SearchTarget.AllMcp) "搜索" else state.targetLabel(state.selectedTarget),
+            customMcpEngines = state.customMcpEngines,
+            customWebEngines = state.customWebEngines,
             onValueChange = onQueryChange,
             onSubmit = onSubmit,
-            onSelectScope = onSelectScope,
+            onSelectTarget = onSelectTarget,
             compact = false
         )
 
@@ -315,9 +334,9 @@ private fun ResultsSearchLayout(
     onBackHome: () -> Unit,
     onQueryChange: (String) -> Unit,
     onSubmit: () -> Unit,
-    onSelectScope: (SearchScope) -> Unit,
-    onRetryProvider: (SearchProvider) -> Unit,
-    onConfigureProvider: (SearchProvider) -> Unit,
+    onSelectTarget: (SearchTarget) -> Unit,
+    onRetry: () -> Unit,
+    onConfigureTarget: (SearchTarget) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onCopyUrl: (String) -> Unit
@@ -346,10 +365,13 @@ private fun ResultsSearchLayout(
             SearchInputBar(
                 modifier = Modifier.weight(1f),
                 value = state.queryInput,
-                selectedScope = state.selectedScope,
+                selectedTarget = state.selectedTarget,
+                placeholder = if (state.selectedTarget == SearchTarget.AllMcp) "搜索" else state.targetLabel(state.selectedTarget),
+                customMcpEngines = state.customMcpEngines,
+                customWebEngines = state.customWebEngines,
                 onValueChange = onQueryChange,
                 onSubmit = onSubmit,
-                onSelectScope = onSelectScope,
+                onSelectTarget = onSelectTarget,
                 compact = true
             )
 
@@ -381,8 +403,11 @@ private fun ResultsSearchLayout(
         }
 
         val visibleResults = state.visibleResults
-        val selectedProvider = state.selectedScope.toProviderOrNull()
-        val selectedState = selectedProvider?.let { state.providerStates[it] }
+        val singleTargetState = if (state.selectedTarget != SearchTarget.AllMcp && !state.selectedTarget.isWebTarget) {
+            state.sourceStates[state.selectedTarget.key]
+        } else {
+            null
+        }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -394,25 +419,26 @@ private fun ResultsSearchLayout(
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (selectedProvider != null && selectedState is ProviderRunState.Error) {
-                item(key = "single_error_${selectedProvider.id}") {
-                    ProviderErrorCard(
-                        provider = selectedProvider,
-                        message = selectedState.message,
-                        needsKey = selectedState.needsKey,
-                        onRetry = { onRetryProvider(selectedProvider) },
-                        onConfigure = { onConfigureProvider(selectedProvider) }
+            if (singleTargetState is ProviderRunState.Error) {
+                item(key = "single_error_${state.selectedTarget.key}") {
+                    TargetErrorCard(
+                        target = state.selectedTarget,
+                        label = state.targetLabel(state.selectedTarget),
+                        message = singleTargetState.message,
+                        needsKey = singleTargetState.needsKey,
+                        onRetry = onRetry,
+                        onConfigure = { onConfigureTarget(state.selectedTarget) }
                     )
                 }
             }
 
             items(
                 items = visibleResults,
-                key = { "${state.selectedScope.name}_${it.canonicalUrl}" }
+                key = { "${state.selectedTarget.key}_${it.canonicalUrl}" }
             ) { item ->
                 ResultCard(
                     item = item,
-                    showSourceTags = selectedProvider == null,
+                    showSourceTags = state.selectedTarget == SearchTarget.AllMcp,
                     onClick = { onOpenUrl(item.url) },
                     onLongClick = { onCopyUrl(item.url) }
                 )
@@ -434,7 +460,7 @@ private fun ResultsSearchLayout(
                             )
                         }
                     }
-                } else if (selectedState !is ProviderRunState.Error) {
+                } else if (singleTargetState !is ProviderRunState.Error) {
                     item(key = "empty_center") {
                         Box(
                             modifier = Modifier
@@ -461,10 +487,13 @@ private fun ResultsSearchLayout(
 @Composable
 private fun SearchInputBar(
     value: String,
-    selectedScope: SearchScope,
+    selectedTarget: SearchTarget,
+    placeholder: String,
+    customMcpEngines: List<CustomMcpEngine>,
+    customWebEngines: List<CustomWebEngine>,
     onValueChange: (String) -> Unit,
     onSubmit: () -> Unit,
-    onSelectScope: (SearchScope) -> Unit,
+    onSelectTarget: (SearchTarget) -> Unit,
     compact: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -488,7 +517,6 @@ private fun SearchInputBar(
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left search / engine button: LONG PRESS to choose engine (MCP + Baidu/Google/Bing)
             Box {
                 Box(
                     modifier = Modifier
@@ -505,19 +533,21 @@ private fun SearchInputBar(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    ScopeAvatar(
-                        scope = selectedScope,
+                    TargetAvatar(
+                        target = selectedTarget,
                         size = 24.dp
                     )
                 }
 
                 EnginePickerMenu(
                     expanded = showEngineMenu,
-                    selectedScope = selectedScope,
+                    selectedTarget = selectedTarget,
+                    customMcpEngines = customMcpEngines,
+                    customWebEngines = customWebEngines,
                     onDismiss = { showEngineMenu = false },
                     onSelect = { chosen ->
                         showEngineMenu = false
-                        onSelectScope(chosen)
+                        onSelectTarget(chosen)
                     }
                 )
             }
@@ -530,7 +560,7 @@ private fun SearchInputBar(
             ) {
                 if (value.isEmpty()) {
                     Text(
-                        text = if (selectedScope == SearchScope.ALL) "搜索" else selectedScope.label,
+                        text = placeholder,
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                         maxLines = 1
@@ -590,46 +620,65 @@ private fun SearchInputBar(
 @Composable
 private fun EnginePickerMenu(
     expanded: Boolean,
-    selectedScope: SearchScope,
+    selectedTarget: SearchTarget,
+    customMcpEngines: List<CustomMcpEngine>,
+    customWebEngines: List<CustomWebEngine>,
     onDismiss: () -> Unit,
-    onSelect: (SearchScope) -> Unit
+    onSelect: (SearchTarget) -> Unit
 ) {
-    val mcpScopes = listOf(
-        SearchScope.ALL,
-        SearchScope.EXA,
-        SearchScope.FIRECRAWL,
-        SearchScope.ANYSEARCH,
-        SearchScope.KEENABLE
-    )
-    val webScopes = listOf(
-        SearchScope.BAIDU,
-        SearchScope.GOOGLE,
-        SearchScope.BING
-    )
-
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(16.dp),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        mcpScopes.forEach { scope ->
+        EngineMenuRow(
+            target = SearchTarget.AllMcp,
+            label = "聚合",
+            selected = selectedTarget == SearchTarget.AllMcp,
+            onClick = { onSelect(SearchTarget.AllMcp) }
+        )
+        SearchProvider.entries.forEach { provider ->
+            val t = SearchTarget.BuiltInMcp(provider)
             EngineMenuRow(
-                scope = scope,
-                selected = scope == selectedScope,
-                onClick = { onSelect(scope) }
+                target = t,
+                label = provider.shortName,
+                selected = selectedTarget == t,
+                onClick = { onSelect(t) }
             )
         }
+        customMcpEngines.forEach { engine ->
+            val t = SearchTarget.CustomMcp(engine.id)
+            EngineMenuRow(
+                target = t,
+                label = engine.name,
+                selected = selectedTarget == t,
+                onClick = { onSelect(t) }
+            )
+        }
+
         HorizontalDivider(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             thickness = 0.5.dp,
             color = MaterialTheme.colorScheme.outlineVariant
         )
-        webScopes.forEach { scope ->
+
+        WebSearchEngine.entries.forEach { engine ->
+            val t = SearchTarget.BuiltInWeb(engine)
             EngineMenuRow(
-                scope = scope,
-                selected = scope == selectedScope,
-                onClick = { onSelect(scope) }
+                target = t,
+                label = engine.displayName,
+                selected = selectedTarget == t,
+                onClick = { onSelect(t) }
+            )
+        }
+        customWebEngines.forEach { engine ->
+            val t = SearchTarget.CustomWeb(engine.id)
+            EngineMenuRow(
+                target = t,
+                label = engine.name,
+                selected = selectedTarget == t,
+                onClick = { onSelect(t) }
             )
         }
     }
@@ -637,14 +686,15 @@ private fun EnginePickerMenu(
 
 @Composable
 private fun EngineMenuRow(
-    scope: SearchScope,
+    target: SearchTarget,
+    label: String,
     selected: Boolean,
     onClick: () -> Unit
 ) {
     DropdownMenuItem(
         text = {
             Text(
-                text = scope.label,
+                text = label,
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                 ),
@@ -652,7 +702,7 @@ private fun EngineMenuRow(
             )
         },
         leadingIcon = {
-            ScopeAvatar(scope = scope, size = 22.dp)
+            TargetAvatar(target = target, size = 22.dp)
         },
         trailingIcon = if (selected) {
             {
@@ -716,13 +766,13 @@ private fun ResultCard(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(providerBadgeBg(source))
+                                    .background(sourceBadgeBg(source))
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             ) {
                                 Text(
-                                    text = source.shortName,
+                                    text = source.label,
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    color = providerAccentColor(source)
+                                    color = sourceBadgeAccent(source)
                                 )
                             }
                         }
@@ -755,8 +805,9 @@ private fun ResultCard(
 }
 
 @Composable
-private fun ProviderErrorCard(
-    provider: SearchProvider,
+private fun TargetErrorCard(
+    target: SearchTarget,
+    label: String,
     message: String,
     needsKey: Boolean,
     onRetry: () -> Unit,
@@ -774,10 +825,10 @@ private fun ProviderErrorCard(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ProviderAvatar(provider = provider, size = 32.dp)
+            TargetAvatar(target = target, size = 30.dp)
             Spacer(modifier = Modifier.width(12.dp))
             Text(
-                text = "${provider.shortName} · $message",
+                text = "$label · $message",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,

@@ -6,37 +6,21 @@ import java.nio.charset.StandardCharsets
 enum class WebSearchEngine(
     val id: String,
     val displayName: String,
-    val shortBadge: String,
-    val accentColorHex: Long,
-    val badgeBgLightHex: Long,
-    val badgeBgDarkHex: Long,
     private val queryUrlTemplate: String
 ) {
     BAIDU(
         id = "baidu",
         displayName = "百度",
-        shortBadge = "度",
-        accentColorHex = 0xFF2932E1,
-        badgeBgLightHex = 0xFFEEF0FF,
-        badgeBgDarkHex = 0xFF1D2246,
         queryUrlTemplate = "https://www.baidu.com/s?wd=%s"
     ),
     GOOGLE(
         id = "google",
         displayName = "谷歌",
-        shortBadge = "G",
-        accentColorHex = 0xFF1A73E8,
-        badgeBgLightHex = 0xFFEBF3FE,
-        badgeBgDarkHex = 0xFF1B2B44,
         queryUrlTemplate = "https://www.google.com/search?q=%s"
     ),
     BING(
         id = "bing",
         displayName = "必应",
-        shortBadge = "B",
-        accentColorHex = 0xFF008373,
-        badgeBgLightHex = 0xFFE7F6F4,
-        badgeBgDarkHex = 0xFF16322E,
         queryUrlTemplate = "https://www.bing.com/search?q=%s"
     );
 
@@ -46,11 +30,51 @@ enum class WebSearchEngine(
     }
 }
 
+data class CustomWebEngine(
+    val id: String,
+    val name: String,
+    val urlTemplate: String
+) {
+    fun buildSearchUrl(query: String): String {
+        val encoded = URLEncoder.encode(query.trim(), StandardCharsets.UTF_8.name())
+        val tpl = urlTemplate.trim()
+        return when {
+            tpl.contains("%s") -> tpl.replace("%s", encoded)
+            tpl.contains("{query}") -> tpl.replace("{query}", encoded)
+            else -> tpl + encoded
+        }
+    }
+}
+
+data class CustomMcpEngine(
+    val id: String,
+    val name: String,
+    val endpointUrl: String,
+    val apiKey: String = "",
+    val toolName: String = "",
+    val enabled: Boolean = true
+) {
+    fun buildAuthHeaders(): Map<String, String> {
+        val trimmed = apiKey.trim()
+        return if (trimmed.isNotEmpty()) {
+            mapOf("Authorization" to "Bearer $trimmed")
+        } else {
+            emptyMap()
+        }
+    }
+}
+
+data class SourceBadge(
+    val id: String,
+    val label: String,
+    val builtInProvider: SearchProvider? = null
+)
+
 data class SearchResult(
     val title: String,
     val url: String,
     val snippet: String,
-    val provider: SearchProvider,
+    val source: SourceBadge,
     val publishedDate: String? = null,
     val rank: Int = 0
 )
@@ -62,7 +86,7 @@ data class MergedSearchResult(
     val host: String,
     val snippet: String,
     val publishedDate: String?,
-    val sources: List<SearchProvider>,
+    val sources: List<SourceBadge>,
     val score: Double
 )
 
@@ -81,40 +105,52 @@ sealed interface ProviderTestState {
     data class Failed(val message: String) : ProviderTestState
 }
 
-enum class SearchScope(val label: String) {
-    ALL("聚合"),
-    EXA("Exa"),
-    FIRECRAWL("Firecrawl"),
-    ANYSEARCH("AnySearch"),
-    KEENABLE("Keenable"),
-    BAIDU("百度"),
-    GOOGLE("谷歌"),
-    BING("必应");
+sealed interface SearchTarget {
+    val key: String
 
-    fun toProviderOrNull(): SearchProvider? = when (this) {
-        EXA -> SearchProvider.EXA
-        FIRECRAWL -> SearchProvider.FIRECRAWL
-        ANYSEARCH -> SearchProvider.ANYSEARCH
-        KEENABLE -> SearchProvider.KEENABLE
-        else -> null
+    data object AllMcp : SearchTarget {
+        override val key: String = "all"
     }
 
-    fun toWebEngineOrNull(): WebSearchEngine? = when (this) {
-        BAIDU -> WebSearchEngine.BAIDU
-        GOOGLE -> WebSearchEngine.GOOGLE
-        BING -> WebSearchEngine.BING
-        else -> null
+    data class BuiltInMcp(val provider: SearchProvider) : SearchTarget {
+        override val key: String = "mcp:${provider.id}"
     }
 
-    val isWebEngine: Boolean
-        get() = toWebEngineOrNull() != null
+    data class CustomMcp(val id: String) : SearchTarget {
+        override val key: String = "cmcp:$id"
+    }
+
+    data class BuiltInWeb(val engine: WebSearchEngine) : SearchTarget {
+        override val key: String = "web:${engine.id}"
+    }
+
+    data class CustomWeb(val id: String) : SearchTarget {
+        override val key: String = "cweb:$id"
+    }
+
+    val isWebTarget: Boolean
+        get() = this is BuiltInWeb || this is CustomWeb
 
     companion object {
-        fun fromProvider(provider: SearchProvider): SearchScope = when (provider) {
-            SearchProvider.EXA -> EXA
-            SearchProvider.FIRECRAWL -> FIRECRAWL
-            SearchProvider.ANYSEARCH -> ANYSEARCH
-            SearchProvider.KEENABLE -> KEENABLE
+        fun fromKey(raw: String?): SearchTarget {
+            if (raw.isNullOrBlank() || raw == "all") return AllMcp
+            if (raw.startsWith("mcp:")) {
+                val id = raw.removePrefix("mcp:")
+                SearchProvider.entries.firstOrNull { it.id == id }?.let { return BuiltInMcp(it) }
+            }
+            if (raw.startsWith("cmcp:")) {
+                val id = raw.removePrefix("cmcp:")
+                if (id.isNotBlank()) return CustomMcp(id)
+            }
+            if (raw.startsWith("web:")) {
+                val id = raw.removePrefix("web:")
+                WebSearchEngine.entries.firstOrNull { it.id == id }?.let { return BuiltInWeb(it) }
+            }
+            if (raw.startsWith("cweb:")) {
+                val id = raw.removePrefix("cweb:")
+                if (id.isNotBlank()) return CustomWeb(id)
+            }
+            return AllMcp
         }
     }
 }

@@ -54,15 +54,15 @@ object ResultAggregator {
     }
 
     /**
-     * Merges results across providers by canonical URL and ranks them using
-     * Reciprocal Rank Fusion (RRF), naturally boosting pages confirmed by multiple MCP engines.
+     * Merges results across MCP sources by canonical URL and ranks them using
+     * Reciprocal Rank Fusion (RRF).
      */
     fun aggregate(
-        resultsByProvider: Map<SearchProvider, List<SearchResult>>,
-        filterProvider: SearchProvider? = null
+        resultsBySourceId: Map<String, List<SearchResult>>,
+        filterSourceId: String? = null
     ): List<MergedSearchResult> {
-        if (filterProvider != null) {
-            val singleList = resultsByProvider[filterProvider].orEmpty()
+        if (filterSourceId != null) {
+            val singleList = resultsBySourceId[filterSourceId].orEmpty()
             return singleList.mapIndexed { index, item ->
                 MergedSearchResult(
                     canonicalUrl = normalizeUrl(item.url),
@@ -71,7 +71,7 @@ object ResultAggregator {
                     host = extractHost(item.url),
                     snippet = item.snippet,
                     publishedDate = item.publishedDate,
-                    sources = listOf(item.provider),
+                    sources = listOf(item.source),
                     score = 1.0 / (20.0 + index)
                 )
             }
@@ -83,12 +83,12 @@ object ResultAggregator {
             var bestTitle: String,
             var bestSnippet: String,
             var publishedDate: String?,
-            val sources: LinkedHashSet<SearchProvider>,
+            val sourceMap: LinkedHashMap<String, SourceBadge>,
             var score: Double
         )
 
         val buckets = LinkedHashMap<String, Bucket>()
-        for ((provider, items) in resultsByProvider) {
+        for ((sourceId, items) in resultsBySourceId) {
             items.forEachIndexed { index, item ->
                 val canonical = normalizeUrl(item.url)
                 val rrfDelta = 1.0 / (20.0 + index)
@@ -100,11 +100,12 @@ object ResultAggregator {
                         bestTitle = item.title,
                         bestSnippet = item.snippet,
                         publishedDate = item.publishedDate,
-                        sources = linkedSetOf(provider),
+                        sourceMap = linkedMapOf(sourceId to item.source),
                         score = rrfDelta
                     )
                 } else {
-                    if (existing.sources.add(provider)) {
+                    if (!existing.sourceMap.containsKey(sourceId)) {
+                        existing.sourceMap[sourceId] = item.source
                         existing.score += rrfDelta
                     }
                     if (item.title.length > existing.bestTitle.length && !item.title.startsWith("http")) {
@@ -116,7 +117,6 @@ object ResultAggregator {
                     if (existing.publishedDate == null && item.publishedDate != null) {
                         existing.publishedDate = item.publishedDate
                     }
-                    // Prefer cleaner URL without authuser/tracking query
                     if (item.url.length < existing.bestUrl.length) {
                         existing.bestUrl = item.url
                     }
@@ -127,7 +127,7 @@ object ResultAggregator {
         return buckets.values
             .sortedWith(
                 compareByDescending<Bucket> { it.score }
-                    .thenByDescending { it.sources.size }
+                    .thenByDescending { it.sourceMap.size }
                     .thenByDescending { it.bestSnippet.length }
             )
             .map { b ->
@@ -138,7 +138,7 @@ object ResultAggregator {
                     host = extractHost(b.bestUrl),
                     snippet = b.bestSnippet,
                     publishedDate = b.publishedDate,
-                    sources = b.sources.toList(),
+                    sources = b.sourceMap.values.toList(),
                     score = b.score
                 )
             }
