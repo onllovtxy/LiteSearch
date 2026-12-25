@@ -344,6 +344,12 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(history = emptyList()) }
     }
 
+    fun removeHistoryItem(item: String) {
+        val updated = _uiState.value.history.filterNot { it == item }
+        store.saveHistory(updated)
+        _uiState.update { it.copy(history = updated) }
+    }
+
     private fun recordHistory(query: String) {
         val updated = (listOf(query) + _uiState.value.history.filterNot { it.equals(query, ignoreCase = true) })
             .take(8)

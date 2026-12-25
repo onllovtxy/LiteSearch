@@ -7,13 +7,15 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -38,10 +41,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -71,10 +76,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -96,6 +103,7 @@ fun SearchScreen(viewModel: SearchViewModel) {
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -106,6 +114,7 @@ fun SearchScreen(viewModel: SearchViewModel) {
     }
 
     val openInApp: (String) -> Unit = { url ->
+        focusManager.clearFocus()
         keyboard?.hide()
         viewModel.openInAppUrl(url)
     }
@@ -130,6 +139,7 @@ fun SearchScreen(viewModel: SearchViewModel) {
 
     if (state.submittedQuery.isNotEmpty()) {
         BackHandler {
+            focusManager.clearFocus()
             keyboard?.hide()
             viewModel.clearToHome()
         }
@@ -156,30 +166,44 @@ fun SearchScreen(viewModel: SearchViewModel) {
                     state = state,
                     onQueryChange = viewModel::updateQueryInput,
                     onSubmit = {
+                        focusManager.clearFocus()
                         keyboard?.hide()
                         viewModel.submitSearch()
                     },
                     onSelectTarget = viewModel::selectTarget,
                     onHistoryClick = { q ->
+                        focusManager.clearFocus()
                         keyboard?.hide()
                         viewModel.submitSearch(q)
                     },
-                    onClearHistory = viewModel::clearHistory,
-                    onOpenSettings = viewModel::openProvidersSheet
+                    onRemoveHistory = viewModel::removeHistoryItem,
+                    onOpenSettings = {
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        viewModel.openProvidersSheet()
+                    }
                 )
             } else {
                 ResultsSearchLayout(
                     state = state,
                     onBackHome = {
+                        focusManager.clearFocus()
                         keyboard?.hide()
                         viewModel.clearToHome()
                     },
                     onQueryChange = viewModel::updateQueryInput,
                     onSubmit = {
+                        focusManager.clearFocus()
                         keyboard?.hide()
                         viewModel.submitSearch()
                     },
                     onSelectTarget = viewModel::selectTarget,
+                    onHistoryClick = { q ->
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        viewModel.submitSearch(q)
+                    },
+                    onRemoveHistory = viewModel::removeHistoryItem,
                     onRetry = viewModel::retryCurrentTarget,
                     onConfigureTarget = { target ->
                         when (target) {
@@ -191,7 +215,11 @@ fun SearchScreen(viewModel: SearchViewModel) {
                             else -> viewModel.openProvidersSheet()
                         }
                     },
-                    onOpenSettings = viewModel::openProvidersSheet,
+                    onOpenSettings = {
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        viewModel.openProvidersSheet()
+                    },
                     onOpenUrl = openInApp,
                     onCopyUrl = copyUrl
                 )
@@ -231,12 +259,48 @@ private fun HomeSearchLayout(
     onSubmit: () -> Unit,
     onSelectTarget: (SearchTarget) -> Unit,
     onHistoryClick: (String) -> Unit,
-    onClearHistory: () -> Unit,
+    onRemoveHistory: (String) -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    var isSearchFocused by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    val filteredHistory = remember(state.history, state.queryInput) {
+        val q = state.queryInput.trim()
+        if (q.isEmpty()) state.history else state.history.filter { it.contains(q, ignoreCase = true) }
+    }
+    val showHistoryDropdown = isSearchFocused && filteredHistory.isNotEmpty()
+
+    if (isSearchFocused) {
+        BackHandler {
+            focusManager.clearFocus()
+            keyboard?.hide()
+        }
+    }
+
+    // Move search bar up smoothly when focused with history so the single-row dropdown fits cleanly above keyboard
+    val topWeight by animateFloatAsState(
+        targetValue = if (showHistoryDropdown) 0.28f else if (isSearchFocused) 1.2f else 2.2f,
+        label = "homeTopWeight"
+    )
+    val bottomWeight by animateFloatAsState(
+        targetValue = if (showHistoryDropdown) 0.35f else 0.75f,
+        label = "homeBottomWeight"
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                if (isSearchFocused) {
+                    focusManager.clearFocus()
+                    keyboard?.hide()
+                }
+            }
             .imePadding()
             .navigationBarsPadding()
             .padding(horizontal = 20.dp)
@@ -257,20 +321,27 @@ private fun HomeSearchLayout(
             }
         }
 
-        Spacer(modifier = Modifier.weight(2.2f))
+        Spacer(modifier = Modifier.weight(topWeight))
 
-        Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center
+        AnimatedVisibility(
+            visible = !showHistoryDropdown,
+            enter = fadeIn(),
+            exit = fadeOut()
         ) {
-            Text(
-                text = "LiteSearch",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
+            Column {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "LiteSearch",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+                Spacer(modifier = Modifier.height(22.dp))
+            }
         }
-
-        Spacer(modifier = Modifier.height(22.dp))
 
         SearchInputBar(
             value = state.queryInput,
@@ -281,50 +352,24 @@ private fun HomeSearchLayout(
             onValueChange = onQueryChange,
             onSubmit = onSubmit,
             onSelectTarget = onSelectTarget,
+            onFocusChanged = { isSearchFocused = it },
             compact = false
         )
 
-        if (state.history.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(14.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                state.history.forEach { item ->
-                    Surface(
-                        onClick = { onHistoryClick(item) },
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Text(
-                            text = item,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onClearHistory,
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
+        AnimatedVisibility(
+            visible = showHistoryDropdown,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            HistoryDropdownList(
+                items = filteredHistory,
+                onSelect = onHistoryClick,
+                onRemove = onRemoveHistory,
+                modifier = Modifier.padding(top = 8.dp)
+            )
         }
 
-        Spacer(modifier = Modifier.weight(0.75f))
+        Spacer(modifier = Modifier.weight(bottomWeight))
     }
 }
 
@@ -335,12 +380,31 @@ private fun ResultsSearchLayout(
     onQueryChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onSelectTarget: (SearchTarget) -> Unit,
+    onHistoryClick: (String) -> Unit,
+    onRemoveHistory: (String) -> Unit,
     onRetry: () -> Unit,
     onConfigureTarget: (SearchTarget) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onCopyUrl: (String) -> Unit
 ) {
+    var isSearchFocused by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    val filteredHistory = remember(state.history, state.queryInput) {
+        val q = state.queryInput.trim()
+        if (q.isEmpty()) state.history else state.history.filter { it.contains(q, ignoreCase = true) }
+    }
+    val showHistoryDropdown = isSearchFocused && filteredHistory.isNotEmpty()
+
+    if (isSearchFocused) {
+        BackHandler {
+            focusManager.clearFocus()
+            keyboard?.hide()
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -372,6 +436,7 @@ private fun ResultsSearchLayout(
                 onValueChange = onQueryChange,
                 onSubmit = onSubmit,
                 onSelectTarget = onSelectTarget,
+                onFocusChanged = { isSearchFocused = it },
                 compact = true
             )
 
@@ -409,76 +474,168 @@ private fun ResultsSearchLayout(
             null
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 14.dp,
-                end = 14.dp,
-                top = 6.dp,
-                bottom = 28.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (singleTargetState is ProviderRunState.Error) {
-                item(key = "single_error_${state.selectedTarget.key}") {
-                    TargetErrorCard(
-                        target = state.selectedTarget,
-                        label = state.targetLabel(state.selectedTarget),
-                        message = singleTargetState.message,
-                        needsKey = singleTargetState.needsKey,
-                        onRetry = onRetry,
-                        onConfigure = { onConfigureTarget(state.selectedTarget) }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 14.dp,
+                    end = 14.dp,
+                    top = 6.dp,
+                    bottom = 28.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (singleTargetState is ProviderRunState.Error) {
+                    item(key = "single_error_${state.selectedTarget.key}") {
+                        TargetErrorCard(
+                            target = state.selectedTarget,
+                            label = state.targetLabel(state.selectedTarget),
+                            message = singleTargetState.message,
+                            needsKey = singleTargetState.needsKey,
+                            onRetry = onRetry,
+                            onConfigure = { onConfigureTarget(state.selectedTarget) }
+                        )
+                    }
+                }
+
+                items(
+                    items = visibleResults,
+                    key = { "${state.selectedTarget.key}_${it.canonicalUrl}" }
+                ) { item ->
+                    ResultCard(
+                        item = item,
+                        showSourceTags = state.selectedTarget == SearchTarget.AllMcp,
+                        onClick = { onOpenUrl(item.url) },
+                        onLongClick = { onCopyUrl(item.url) }
+                    )
+                }
+
+                if (visibleResults.isEmpty()) {
+                    if (state.isSearching) {
+                        item(key = "loading_center") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 72.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                    strokeWidth = 2.2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    } else if (singleTargetState !is ProviderRunState.Error) {
+                        item(key = "empty_center") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 72.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "无结果",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item { Spacer(modifier = Modifier.navigationBarsPadding()) }
+            }
+
+            if (showHistoryDropdown) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background.copy(alpha = 0.82f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            focusManager.clearFocus()
+                            keyboard?.hide()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                ) {
+                    HistoryDropdownList(
+                        items = filteredHistory,
+                        onSelect = onHistoryClick,
+                        onRemove = onRemoveHistory
                     )
                 }
             }
+        }
+    }
+}
 
-            items(
-                items = visibleResults,
-                key = { "${state.selectedTarget.key}_${it.canonicalUrl}" }
-            ) { item ->
-                ResultCard(
-                    item = item,
-                    showSourceTags = state.selectedTarget == SearchTarget.AllMcp,
-                    onClick = { onOpenUrl(item.url) },
-                    onLongClick = { onCopyUrl(item.url) }
-                )
-            }
-
-            if (visibleResults.isEmpty()) {
-                if (state.isSearching) {
-                    item(key = "loading_center") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 72.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
-                                strokeWidth = 2.2.dp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                } else if (singleTargetState !is ProviderRunState.Error) {
-                    item(key = "empty_center") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 72.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "无结果",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+@Composable
+private fun HistoryDropdownList(
+    items: List<String>,
+    onSelect: (String) -> Unit,
+    onRemove: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 2.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(max = 280.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+        ) {
+            items.forEachIndexed { index, query ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelect(query) }
+                        .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = query,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { onRemove(query) },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.size(15.dp)
+                        )
                     }
                 }
+                if (index < items.lastIndex) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 43.dp, end = 14.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                }
             }
-
-            item { Spacer(modifier = Modifier.navigationBarsPadding()) }
         }
     }
 }
@@ -494,6 +651,7 @@ private fun SearchInputBar(
     onValueChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onSelectTarget: (SearchTarget) -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
     compact: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -577,7 +735,9 @@ private fun SearchInputBar(
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { onFocusChanged(it.isFocused) }
                 )
             }
 
