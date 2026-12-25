@@ -1,5 +1,6 @@
 package com.litesearch.app
 
+import com.litesearch.app.data.AppUpdater
 import com.litesearch.app.data.CustomWebEngine
 import com.litesearch.app.data.ResultAggregator
 import com.litesearch.app.data.SearchProvider
@@ -113,5 +114,23 @@ request_id: 0ab6ab5ca650401baf3a7b585962b675
         assertEquals(SearchTarget.BuiltInWeb(WebSearchEngine.GOOGLE), SearchTarget.fromKey("web:google"))
         assertEquals(SearchTarget.CustomMcp("abc123"), SearchTarget.fromKey("cmcp:abc123"))
         assertEquals(SearchTarget.CustomWeb("xyz789"), SearchTarget.fromKey("cweb:xyz789"))
+    }
+
+    @Test
+    fun updaterVersionComparisonAndMirrors() {
+        assertTrue(AppUpdater.compareVersions("v1.0.7", "1.0.6") > 0)
+        assertTrue(AppUpdater.compareVersions("1.1.0", "1.0.9") > 0)
+        assertEquals(0, AppUpdater.compareVersions("v1.0.7", "1.0.7"))
+        assertTrue(AppUpdater.compareVersions("1.0.5", "1.0.6") < 0)
+
+        assertEquals(
+            "1.0.7",
+            AppUpdater.parseVersionNameFromGradle("versionCode = 8\nversionName = \"1.0.7\"")
+        )
+        assertTrue(AppUpdater.DOWNLOAD_MIRRORS.size >= 7)
+        assertEquals(
+            "https://gh-proxy.com/https://github.com/a/b.apk",
+            AppUpdater.DOWNLOAD_MIRRORS[1].wrapUrl("https://github.com/a/b.apk")
+        )
     }
 }

@@ -32,9 +32,11 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -66,8 +68,10 @@ import com.litesearch.app.data.CustomWebEngine
 import com.litesearch.app.data.LocalAppStrings
 import com.litesearch.app.data.ProviderConfig
 import com.litesearch.app.data.ProviderTestState
+import com.litesearch.app.data.ReleaseInfo
 import com.litesearch.app.data.SearchProvider
 import com.litesearch.app.data.UiStylePreset
+import java.io.File
 
 private const val PROJECT_REPO_URL = "https://github.com/onllovtxy/LiteSearch"
 private const val PROJECT_REPO_DISPLAY = "github.com/onllovtxy/LiteSearch"
@@ -88,6 +92,8 @@ fun SettingsScreen(
     themePreset: AppThemePreset,
     customTheme: CustomThemeConfig,
     uiStyle: UiStylePreset,
+    updateState: UpdateUiState,
+    showUpdateDialog: Boolean,
     configs: Map<SearchProvider, ProviderConfig>,
     customMcpEngines: List<CustomMcpEngine>,
     customWebEngines: List<CustomWebEngine>,
@@ -99,6 +105,10 @@ fun SettingsScreen(
     onSelectThemePreset: (AppThemePreset) -> Unit,
     onUpdateCustomTheme: (CustomThemeConfig) -> Unit,
     onSelectUiStyle: (UiStylePreset) -> Unit,
+    onCheckUpdate: () -> Unit,
+    onStartDownloadUpdate: (ReleaseInfo) -> Unit,
+    onInstallApk: (File) -> Unit,
+    onDismissUpdateDialog: () -> Unit,
     onOpenEditor: (ProviderEditorState) -> Unit,
     onCloseEditor: () -> Unit,
     onSaveBuiltIn: (ProviderConfig) -> Unit,
@@ -197,6 +207,8 @@ fun SettingsScreen(
                 SettingsRoute.ABOUT -> {
                     AboutContent(
                         appVersion = appVersion,
+                        updateState = updateState,
+                        onCheckUpdate = onCheckUpdate,
                         onOpenRepo = { onOpenUrl(PROJECT_REPO_URL) }
                     )
                 }
@@ -254,6 +266,16 @@ fun SettingsScreen(
                 showUiStyleDialog = false
             },
             onDismiss = { showUiStyleDialog = false }
+        )
+    }
+
+    if (showUpdateDialog) {
+        UpdateDialog(
+            updateState = updateState,
+            onDownload = onStartDownloadUpdate,
+            onInstall = onInstallApk,
+            onRetryCheck = onCheckUpdate,
+            onDismiss = onDismissUpdateDialog
         )
     }
 
@@ -495,6 +517,8 @@ private fun SearchEnginesContent(
 @Composable
 private fun AboutContent(
     appVersion: String,
+    updateState: UpdateUiState,
+    onCheckUpdate: () -> Unit,
     onOpenRepo: () -> Unit
 ) {
     val s = LocalAppStrings.current
@@ -546,6 +570,87 @@ private fun AboutContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable(onClick = onCheckUpdate)
+                    .padding(horizontal = 16.dp, vertical = 15.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = s.checkUpdate,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                when (updateState) {
+                    UpdateUiState.Checking -> {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    UpdateUiState.UpToDate -> {
+                        Text(
+                            text = s.upToDate,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    is UpdateUiState.Available -> {
+                        Text(
+                            text = "v${updateState.release.versionName}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    is UpdateUiState.TestingMirrors -> {
+                        Text(
+                            text = s.testingMirrors,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    is UpdateUiState.Downloading -> {
+                        val pct = if (updateState.totalBytes > 0L) {
+                            ((updateState.downloadedBytes * 100L) / updateState.totalBytes).coerceIn(0L, 100L)
+                        } else null
+                        Text(
+                            text = if (pct != null) "$pct%" else s.downloading,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    is UpdateUiState.ReadyToInstall -> {
+                        Text(
+                            text = s.installNow,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    is UpdateUiState.Error -> {
+                        Text(
+                            text = s.updateFailed,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    UpdateUiState.Idle -> {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
                     .clickable(onClick = onOpenRepo)
                     .padding(horizontal = 16.dp, vertical = 15.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -575,6 +680,119 @@ private fun AboutContent(
             }
         }
     }
+}
+
+@Composable
+private fun UpdateDialog(
+    updateState: UpdateUiState,
+    onDownload: (ReleaseInfo) -> Unit,
+    onInstall: (File) -> Unit,
+    onRetryCheck: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val s = LocalAppStrings.current
+    val title = when (updateState) {
+        is UpdateUiState.Available -> "${s.newVersionFound} v${updateState.release.versionName}"
+        is UpdateUiState.TestingMirrors -> "v${updateState.release.versionName}"
+        is UpdateUiState.Downloading -> "v${updateState.release.versionName}"
+        is UpdateUiState.ReadyToInstall -> "v${updateState.release.versionName}"
+        is UpdateUiState.Error -> s.updateFailed
+        else -> s.checkUpdate
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text(text = title, style = MaterialTheme.typography.titleMedium)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                when (updateState) {
+                    is UpdateUiState.Available -> {
+                        if (updateState.release.releaseNotes.isNotBlank()) {
+                            Text(
+                                text = updateState.release.releaseNotes,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.verticalScroll(rememberScrollState())
+                            )
+                        }
+                    }
+                    is UpdateUiState.TestingMirrors -> {
+                        Text(
+                            text = s.testingMirrors,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    is UpdateUiState.Downloading -> {
+                        val hasTotal = updateState.totalBytes > 0L
+                        val fraction = if (hasTotal) {
+                            (updateState.downloadedBytes.toFloat() / updateState.totalBytes.toFloat()).coerceIn(0f, 1f)
+                        } else null
+                        val statusText = buildString {
+                            append(updateState.sourceName)
+                            if (updateState.latencyMs != null) append(" · ${updateState.latencyMs}ms")
+                            if (fraction != null) append(" · ${(fraction * 100).toInt()}%")
+                        }
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (fraction != null) {
+                            LinearProgressIndicator(
+                                progress = { fraction },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                    is UpdateUiState.ReadyToInstall -> {
+                        Text(
+                            text = updateState.sourceName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    is UpdateUiState.Error -> {
+                        Text(
+                            text = updateState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    else -> Unit
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(s.cancel) }
+        },
+        confirmButton = {
+            when (updateState) {
+                is UpdateUiState.Available -> {
+                    TextButton(onClick = { onDownload(updateState.release) }) {
+                        Text(s.downloadAndUpdate, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                is UpdateUiState.ReadyToInstall -> {
+                    TextButton(onClick = { onInstall(updateState.apkFile) }) {
+                        Text(s.installNow, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                is UpdateUiState.Error -> {
+                    TextButton(onClick = onRetryCheck) {
+                        Text(s.checkUpdate, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                else -> Unit
+            }
+        }
+    )
 }
 
 @Composable

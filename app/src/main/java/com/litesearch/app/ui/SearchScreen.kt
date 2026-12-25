@@ -90,6 +90,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.litesearch.app.data.AppStrings
+import com.litesearch.app.data.AppUpdater
 import com.litesearch.app.data.CustomMcpEngine
 import com.litesearch.app.data.CustomWebEngine
 import com.litesearch.app.data.LocalAppStrings
@@ -143,6 +144,12 @@ fun SearchScreen(
         return
     }
 
+    val installApk: (java.io.File) -> Unit = { file ->
+        runCatching {
+            context.startActivity(AppUpdater.buildInstallIntent(context, file))
+        }
+    }
+
     if (state.settingsRoute != SettingsRoute.NONE) {
         SettingsScreen(
             route = state.settingsRoute,
@@ -151,6 +158,8 @@ fun SearchScreen(
             themePreset = state.themePreset,
             customTheme = state.customTheme,
             uiStyle = state.uiStyle,
+            updateState = state.updateState,
+            showUpdateDialog = state.showUpdateDialog,
             configs = state.providerConfigs,
             customMcpEngines = state.customMcpEngines,
             customWebEngines = state.customWebEngines,
@@ -162,6 +171,10 @@ fun SearchScreen(
             onSelectThemePreset = viewModel::setThemePreset,
             onUpdateCustomTheme = viewModel::updateCustomTheme,
             onSelectUiStyle = viewModel::setUiStyle,
+            onCheckUpdate = { viewModel.checkForUpdates(appVersion) },
+            onStartDownloadUpdate = { release -> viewModel.startUpdateDownload(release, installApk) },
+            onInstallApk = installApk,
+            onDismissUpdateDialog = viewModel::dismissUpdateDialog,
             onOpenEditor = viewModel::openEditor,
             onCloseEditor = viewModel::closeEditor,
             onSaveBuiltIn = viewModel::saveBuiltInProviderConfig,

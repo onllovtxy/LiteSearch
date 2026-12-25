@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.litesearch.app.data.AppLanguage
 import com.litesearch.app.data.AppThemePreset
+import com.litesearch.app.data.AppUpdater
 import com.litesearch.app.data.CustomMcpEngine
 import com.litesearch.app.data.CustomThemeConfig
 import com.litesearch.app.data.CustomWebEngine
@@ -12,12 +13,14 @@ import com.litesearch.app.data.MergedSearchResult
 import com.litesearch.app.data.ProviderConfig
 import com.litesearch.app.data.ProviderRunState
 import com.litesearch.app.data.ProviderTestState
+import com.litesearch.app.data.ReleaseInfo
 import com.litesearch.app.data.ResultAggregator
 import com.litesearch.app.data.SearchProvider
 import com.litesearch.app.data.SearchResult
 import com.litesearch.app.data.SearchTarget
 import com.litesearch.app.data.SettingsStore
 import com.litesearch.app.data.UiStylePreset
+import java.io.File
 import com.litesearch.app.mcp.McpException
 import com.litesearch.app.mcp.McpHttpClient
 import com.litesearch.app.mcp.ProviderKeyRequiredException
@@ -39,6 +42,23 @@ sealed interface ProviderEditorState {
     data object AddPicker : ProviderEditorState
 }
 
+sealed interface UpdateUiState {
+    data object Idle : UpdateUiState
+    data object Checking : UpdateUiState
+    data object UpToDate : UpdateUiState
+    data class Available(val release: ReleaseInfo) : UpdateUiState
+    data class TestingMirrors(val release: ReleaseInfo) : UpdateUiState
+    data class Downloading(
+        val release: ReleaseInfo,
+        val sourceName: String,
+        val latencyMs: Long?,
+        val downloadedBytes: Long,
+        val totalBytes: Long
+    ) : UpdateUiState
+    data class ReadyToInstall(val release: ReleaseInfo, val apkFile: File, val sourceName: String) : UpdateUiState
+    data class Error(val message: String) : UpdateUiState
+}
+
 data class SearchUiState(
     val queryInput: String = "",
     val submittedQuery: String = "",
@@ -53,6 +73,8 @@ data class SearchUiState(
     val themePreset: AppThemePreset = AppThemePreset.MINIMAL,
     val customTheme: CustomThemeConfig = CustomThemeConfig(),
     val uiStyle: UiStylePreset = UiStylePreset.NATIVE,
+    val updateState: UpdateUiState = UpdateUiState.Idle,
+    val showUpdateDialog: Boolean = false,
     val activeBrowserUrl: String? = null,
     val settingsRoute: SettingsRoute = SettingsRoute.NONE,
     val editorState: ProviderEditorState = ProviderEditorState.None
@@ -103,6 +125,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
 
     private val store = SettingsStore(application)
     private var activeSearchJob: Job? = null
+    private var updateJob: Job? = null
     private val singleSourceJobs = mutableMapOf<String, Job>()
 
     private val _uiState = MutableStateFlow(loadInitialState())
@@ -591,6 +614,120 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
             } catch (_: Exception) {
                 setTestState(testKey, ProviderTestState.Failed("Error"))
             }
+        }
+    }
+
+    fun checkForUpdates(currentVersion: String) {
+        val current = _uiState.value.updateState
+        if (current is UpdateUiState.Checking || current is UpdateUiState.TestingMirrors || current is UpdateUiState.Downloading) {
+            _uiState.update { it.copy(showUpdateDialog = true) }
+            return
+        }
+        if (current is UpdateUiState.ReadyToInstall && current.apkFile.exists()) {
+            _uiState.update { it.copy(showUpdateDialog = true) }
+            return
+        }
+
+        updateJob?.cancel()
+        _uiState.update { it.copy(updateState = UpdateUiState.Checking) }
+        updateJob = viewModelScope.launch {
+            try {
+                val latest = AppUpdater.checkLatestRelease()
+                if (AppUpdater.compareVersions(latest.versionName, currentVersion) > 0) {
+                    _uiState.update {
+                        it.copy(
+                            updateState = UpdateUiState.Available(latest),
+                            showUpdateDialog = true
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(updateState = UpdateUiState.UpToDate) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(updateState = UpdateUiState.Error(e.message?.take(60) ?: "检查失败"))
+                }
+            }
+        }
+    }
+
+    fun startUpdateDownload(release: ReleaseInfo, onReadyToInstall: (File) -> Unit) {
+        updateJob?.cancel()
+        _uiState.update {
+            it.copy(
+                updateState = UpdateUiState.TestingMirrors(release),
+                showUpdateDialog = true
+            )
+        }
+        updateJob = viewModelScope.launch {
+            try {
+                val ranked = AppUpdater.benchmarkMirrors(release.apkUrl)
+                var activeMirrorName = ranked.firstOrNull()?.mirror?.name ?: "GitHub"
+                var activeLatencyMs = ranked.firstOrNull()?.elapsedMs
+
+                val apkFile = AppUpdater.downloadApk(
+                    context = getApplication(),
+                    release = release,
+                    rankedMirrors = ranked,
+                    onSourceSelected = { mirror, latency ->
+                        activeMirrorName = mirror.name
+                        activeLatencyMs = latency
+                        _uiState.update {
+                            it.copy(
+                                updateState = UpdateUiState.Downloading(
+                                    release = release,
+                                    sourceName = mirror.name,
+                                    latencyMs = latency,
+                                    downloadedBytes = 0L,
+                                    totalBytes = release.expectedSizeBytes
+                                )
+                            )
+                        }
+                    },
+                    onProgress = { downloaded, total ->
+                        _uiState.update {
+                            it.copy(
+                                updateState = UpdateUiState.Downloading(
+                                    release = release,
+                                    sourceName = activeMirrorName,
+                                    latencyMs = activeLatencyMs,
+                                    downloadedBytes = downloaded,
+                                    totalBytes = total
+                                )
+                            )
+                        }
+                    }
+                )
+
+                _uiState.update {
+                    it.copy(
+                        updateState = UpdateUiState.ReadyToInstall(release, apkFile, activeMirrorName),
+                        showUpdateDialog = true
+                    )
+                }
+                onReadyToInstall(apkFile)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        updateState = UpdateUiState.Error(e.message?.take(80) ?: "下载失败"),
+                        showUpdateDialog = true
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        val current = _uiState.value.updateState
+        if (current is UpdateUiState.TestingMirrors || current is UpdateUiState.Downloading) {
+            updateJob?.cancel()
+            _uiState.update { it.copy(showUpdateDialog = false, updateState = UpdateUiState.Idle) }
+        } else {
+            _uiState.update { it.copy(showUpdateDialog = false) }
         }
     }
 
