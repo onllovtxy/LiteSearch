@@ -31,7 +31,7 @@ class MainActivity : ComponentActivity() {
 
         val appVersion = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull().orEmpty().ifBlank { "1.0.5" }
+        }.getOrNull().orEmpty().ifBlank { "1.0.8" }
 
         setContent {
             val state by viewModel.uiState.collectAsState()

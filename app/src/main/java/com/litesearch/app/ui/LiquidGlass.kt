@@ -16,6 +16,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -130,8 +131,9 @@ fun AdaptiveSurface(
     modifier: Modifier = Modifier,
     shape: CornerBasedShape = RoundedCornerShape(18.dp),
     blurRadius: Dp = 12.dp,
-    refractionHeight: Dp = 10.dp,
-    refractionAmount: Dp = 20.dp,
+    refractionHeight: Dp = 6.dp,
+    refractionAmount: Dp = 12.dp,
+    depthEffect: Boolean = false,
     chromaticAberration: Boolean = false,
     tint: Color = Color.Unspecified,
     nativeColor: Color = MaterialTheme.colorScheme.surface,
@@ -151,41 +153,55 @@ fun AdaptiveSurface(
             Color(0xFFFFFFFF).copy(alpha = 0.56f)
         }
 
+        // Remember drawBackdrop modifier so sibling/text recompositions never invalidate RenderEffect caches
+        val glassModifier = remember(
+            backdrop,
+            shape,
+            blurRadius,
+            refractionHeight,
+            refractionAmount,
+            depthEffect,
+            chromaticAberration,
+            tint,
+            surfaceOverlay
+        ) {
+            Modifier.drawBackdrop(
+                backdrop = backdrop,
+                shape = { shape },
+                effects = {
+                    vibrancy()
+                    blur(blurRadius.toPx())
+                    lens(
+                        refractionHeight = refractionHeight.toPx(),
+                        refractionAmount = refractionAmount.toPx(),
+                        depthEffect = depthEffect,
+                        chromaticAberration = chromaticAberration
+                    )
+                },
+                highlight = { Highlight.Default },
+                onDrawSurface = {
+                    if (tint.isSpecified) {
+                        drawRect(tint, blendMode = BlendMode.Hue)
+                        drawRect(tint.copy(alpha = 0.65f))
+                    } else {
+                        drawRect(surfaceOverlay)
+                    }
+                }
+            )
+        }
+
         val clickMod = when {
             onClick != null && onLongClick != null -> Modifier
-                .clip(shape)
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             onClick != null -> Modifier
-                .clip(shape)
                 .clickable(onClick = onClick)
             else -> Modifier
         }
 
         Box(
             modifier = modifier
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { shape },
-                    effects = {
-                        vibrancy()
-                        blur(blurRadius.toPx())
-                        lens(
-                            refractionHeight = refractionHeight.toPx(),
-                            refractionAmount = refractionAmount.toPx(),
-                            depthEffect = true,
-                            chromaticAberration = chromaticAberration
-                        )
-                    },
-                    highlight = { Highlight.Default },
-                    onDrawSurface = {
-                        if (tint.isSpecified) {
-                            drawRect(tint, blendMode = BlendMode.Hue)
-                            drawRect(tint.copy(alpha = 0.65f))
-                        } else {
-                            drawRect(surfaceOverlay)
-                        }
-                    }
-                )
+                .then(glassModifier)
+                .clip(shape)
                 .then(clickMod),
             content = content
         )
@@ -228,30 +244,33 @@ fun LiquidCircleButton(
         } else {
             Color(0xFFFFFFFF).copy(alpha = 0.48f)
         }
+        val glassModifier = remember(backdrop, tint, overlay) {
+            Modifier.drawBackdrop(
+                backdrop = backdrop,
+                shape = { CircleShape },
+                effects = {
+                    vibrancy()
+                    blur(4.dp.toPx())
+                    lens(
+                        refractionHeight = 8.dp.toPx(),
+                        refractionAmount = 16.dp.toPx(),
+                        chromaticAberration = true
+                    )
+                },
+                highlight = { Highlight.Default },
+                onDrawSurface = {
+                    if (tint.isSpecified) {
+                        drawRect(tint, blendMode = BlendMode.Hue)
+                        drawRect(tint.copy(alpha = 0.72f))
+                    } else {
+                        drawRect(overlay)
+                    }
+                }
+            )
+        }
         Box(
             modifier = modifier
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { CircleShape },
-                    effects = {
-                        vibrancy()
-                        blur(4.dp.toPx())
-                        lens(
-                            refractionHeight = 8.dp.toPx(),
-                            refractionAmount = 16.dp.toPx(),
-                            chromaticAberration = true
-                        )
-                    },
-                    highlight = { Highlight.Default },
-                    onDrawSurface = {
-                        if (tint.isSpecified) {
-                            drawRect(tint, blendMode = BlendMode.Hue)
-                            drawRect(tint.copy(alpha = 0.72f))
-                        } else {
-                            drawRect(overlay)
-                        }
-                    }
-                )
+                .then(glassModifier)
                 .clip(CircleShape)
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center,

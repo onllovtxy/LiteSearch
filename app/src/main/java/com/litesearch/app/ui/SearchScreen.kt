@@ -7,7 +7,12 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -19,6 +24,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,7 +33,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -66,9 +73,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,7 +89,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -89,6 +100,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import com.litesearch.app.data.AppStrings
 import com.litesearch.app.data.AppUpdater
 import com.litesearch.app.data.CustomMcpEngine
@@ -282,6 +294,7 @@ fun SearchScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HomeSearchLayout(
     state: SearchUiState,
@@ -293,14 +306,42 @@ private fun HomeSearchLayout(
     onOpenSettings: () -> Unit
 ) {
     var isSearchFocused by remember { mutableStateOf(false) }
+    var isEngineMenuOpen by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val density = LocalDensity.current
 
     val filteredHistory = remember(state.history, state.queryInput) {
         val q = state.queryInput.trim()
         if (q.isEmpty()) state.history else state.history.filter { it.contains(q, ignoreCase = true) }
     }
     val showHistoryDropdown = isSearchFocused && filteredHistory.isNotEmpty()
+
+    // Retain last non-empty list briefly during fade-out so the card doesn't flash empty
+    var renderedHistory by remember { mutableStateOf(filteredHistory) }
+    if (filteredHistory.isNotEmpty()) {
+        renderedHistory = filteredHistory
+    }
+
+    // Track target IME height (updates only once on IME open and once on IME close — no per-frame recomposition)
+    val imeTargetBottomPx = WindowInsets.imeAnimationTarget.getBottom(density)
+    var lastKnownImeHeightPx by remember { mutableIntStateOf(0) }
+    if (imeTargetBottomPx > 0) {
+        lastKnownImeHeightPx = imeTargetBottomPx
+    }
+
+    // Clear focus on frame 0 when the user dismisses the keyboard (Back gesture or IME hide key)
+    // so keyboard and search bar return home together in one fluid motion.
+    var imeSeenWhileFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(isSearchFocused, imeTargetBottomPx, isEngineMenuOpen) {
+        if (!isSearchFocused) {
+            imeSeenWhileFocused = false
+        } else if (imeTargetBottomPx > 0) {
+            imeSeenWhileFocused = true
+        } else if (imeSeenWhileFocused && !isEngineMenuOpen) {
+            focusManager.clearFocus()
+        }
+    }
 
     if (isSearchFocused) {
         BackHandler {
@@ -309,17 +350,48 @@ private fun HomeSearchLayout(
         }
     }
 
-    // Move search bar up smoothly when focused with history so the single-row dropdown fits cleanly above keyboard
-    val topWeight by animateFloatAsState(
-        targetValue = if (showHistoryDropdown) 0.28f else if (isSearchFocused) 1.2f else 2.2f,
-        label = "homeTopWeight"
-    )
-    val bottomWeight by animateFloatAsState(
-        targetValue = if (showHistoryDropdown) 0.35f else 0.75f,
-        label = "homeBottomWeight"
-    )
+    // Driven solely inside Layout placement so 0 recompositions / 0 re-measures occur per animation frame
+    val focusProgressAnim = remember { Animatable(0f) }
+    LaunchedEffect(isSearchFocused) {
+        focusProgressAnim.animateTo(
+            targetValue = if (isSearchFocused) 1f else 0f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = 380f
+            )
+        )
+    }
 
-    Column(
+    val historyAlphaAnim = remember { Animatable(0f) }
+    var keepHistoryComposed by remember { mutableStateOf(false) }
+    LaunchedEffect(showHistoryDropdown) {
+        if (showHistoryDropdown) {
+            keepHistoryComposed = true
+            historyAlphaAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 190,
+                    delayMillis = 45,
+                    easing = FastOutSlowInEasing
+                )
+            )
+        } else {
+            historyAlphaAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(
+                    durationMillis = 110,
+                    easing = FastOutLinearInEasing
+                )
+            )
+            keepHistoryComposed = false
+        }
+    }
+
+    val s = LocalAppStrings.current
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
+    val effectiveImePx = if (imeTargetBottomPx > 0) imeTargetBottomPx else lastKnownImeHeightPx
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .clickable(
@@ -331,15 +403,108 @@ private fun HomeSearchLayout(
                     keyboard?.hide()
                 }
             }
-            .imePadding()
-            .navigationBarsPadding()
             .padding(horizontal = 20.dp)
     ) {
-        Row(
+        Layout(
+            modifier = Modifier.fillMaxSize(),
+            content = {
+                Text(
+                    text = "LiteSearch",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+
+                SearchInputBar(
+                    value = state.queryInput,
+                    selectedTarget = state.selectedTarget,
+                    placeholder = if (state.selectedTarget == SearchTarget.AllMcp) s.searchPlaceholder else localizedTargetLabel(state, state.selectedTarget, s),
+                    customMcpEngines = state.customMcpEngines,
+                    customWebEngines = state.customWebEngines,
+                    onValueChange = onQueryChange,
+                    onSubmit = onSubmit,
+                    onSelectTarget = onSelectTarget,
+                    onFocusChanged = { isSearchFocused = it },
+                    onEngineMenuExpandedChange = { isEngineMenuOpen = it },
+                    compact = false
+                )
+
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    if (keepHistoryComposed && renderedHistory.isNotEmpty()) {
+                        HistoryDropdownList(
+                            items = renderedHistory,
+                            enabled = showHistoryDropdown,
+                            onSelect = onHistoryClick,
+                            onRemove = onRemoveHistory
+                        )
+                    }
+                }
+            }
+        ) { measurables, constraints ->
+            val maxW = constraints.maxWidth
+            val maxH = constraints.maxHeight
+            val usableH = (maxH - navBottomPx).coerceAtLeast(1)
+
+            val topBarBottomPx = 56.dp.roundToPx()
+            val titleGapPx = 22.dp.roundToPx()
+            val historyGapPx = 10.dp.roundToPx()
+            val titleDriftPx = 14.dp.roundToPx()
+            val historySlidePx = 12.dp.roundToPx()
+            val bottomMarginPx = 14.dp.roundToPx()
+
+            val looseConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+            val widthConstraints = constraints.copy(minWidth = maxW, maxWidth = maxW, minHeight = 0)
+
+            val titlePlaceable = measurables[0].measure(looseConstraints)
+            val searchBarPlaceable = measurables[1].measure(widthConstraints)
+
+            val focusedY = topBarBottomPx + (usableH * 0.055f).roundToInt()
+                .coerceIn(14.dp.roundToPx(), 48.dp.roundToPx())
+            val restY = ((usableH - searchBarPlaceable.height) * 0.72f).roundToInt()
+                .coerceAtLeast(topBarBottomPx + titlePlaceable.height + titleGapPx + 32.dp.roundToPx())
+
+            val keyboardTopPx = (maxH - maxOf(effectiveImePx, navBottomPx))
+                .coerceAtLeast(focusedY + searchBarPlaceable.height + 120.dp.roundToPx())
+            val maxHistoryHeightPx = (keyboardTopPx - (focusedY + searchBarPlaceable.height + historyGapPx + bottomMarginPx))
+                .coerceIn(96.dp.roundToPx(), 280.dp.roundToPx())
+                .coerceAtMost((maxH - topBarBottomPx).coerceAtLeast(1))
+
+            val historyPlaceable = measurables[2].measure(
+                widthConstraints.copy(maxHeight = maxHistoryHeightPx)
+            )
+
+            layout(maxW, maxH) {
+                val p = focusProgressAnim.value
+                val hp = historyAlphaAnim.value
+                val searchBarY = (restY + (focusedY - restY) * p).roundToInt()
+
+                val titleAlpha = (1f - p * 2.1f).coerceIn(0f, 1f)
+                if (titleAlpha > 0.001f) {
+                    val titleX = (maxW - titlePlaceable.width) / 2
+                    val titleY = searchBarY - titleGapPx - titlePlaceable.height - (titleDriftPx * p).roundToInt()
+                    titlePlaceable.placeRelativeWithLayer(titleX, titleY) {
+                        alpha = titleAlpha
+                        val scale = 1f - 0.04f * p
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                }
+
+                searchBarPlaceable.placeRelative(0, searchBarY)
+
+                if (hp > 0.001f && historyPlaceable.height > 0) {
+                    val historyY = searchBarY + searchBarPlaceable.height + historyGapPx
+                    historyPlaceable.placeRelativeWithLayer(0, historyY) {
+                        alpha = hp
+                        translationY = (1f - hp) * historySlidePx
+                    }
+                }
+            }
+        }
+
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-            horizontalArrangement = Arrangement.End
+                .align(Alignment.TopEnd)
+                .padding(top = 8.dp)
         ) {
             LiquidCircleButton(
                 onClick = onOpenSettings,
@@ -353,60 +518,10 @@ private fun HomeSearchLayout(
                 )
             }
         }
-
-        Spacer(modifier = Modifier.weight(topWeight))
-
-        AnimatedVisibility(
-            visible = !showHistoryDropdown,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
-            Column {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "LiteSearch",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                }
-                Spacer(modifier = Modifier.height(22.dp))
-            }
-        }
-
-        val s = LocalAppStrings.current
-        SearchInputBar(
-            value = state.queryInput,
-            selectedTarget = state.selectedTarget,
-            placeholder = if (state.selectedTarget == SearchTarget.AllMcp) s.searchPlaceholder else localizedTargetLabel(state, state.selectedTarget, s),
-            customMcpEngines = state.customMcpEngines,
-            customWebEngines = state.customWebEngines,
-            onValueChange = onQueryChange,
-            onSubmit = onSubmit,
-            onSelectTarget = onSelectTarget,
-            onFocusChanged = { isSearchFocused = it },
-            compact = false
-        )
-
-        AnimatedVisibility(
-            visible = showHistoryDropdown,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
-            HistoryDropdownList(
-                items = filteredHistory,
-                onSelect = onHistoryClick,
-                onRemove = onRemoveHistory,
-                modifier = Modifier.padding(top = 8.dp)
-            )
-        }
-
-        Spacer(modifier = Modifier.weight(bottomWeight))
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ResultsSearchLayout(
     state: SearchUiState,
@@ -423,14 +538,28 @@ private fun ResultsSearchLayout(
     onCopyUrl: (String) -> Unit
 ) {
     var isSearchFocused by remember { mutableStateOf(false) }
+    var isEngineMenuOpen by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val density = LocalDensity.current
 
     val filteredHistory = remember(state.history, state.queryInput) {
         val q = state.queryInput.trim()
         if (q.isEmpty()) state.history else state.history.filter { it.contains(q, ignoreCase = true) }
     }
     val showHistoryDropdown = isSearchFocused && filteredHistory.isNotEmpty()
+
+    val imeTargetBottomPx = WindowInsets.imeAnimationTarget.getBottom(density)
+    var imeSeenWhileFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(isSearchFocused, imeTargetBottomPx, isEngineMenuOpen) {
+        if (!isSearchFocused) {
+            imeSeenWhileFocused = false
+        } else if (imeTargetBottomPx > 0) {
+            imeSeenWhileFocused = true
+        } else if (imeSeenWhileFocused && !isEngineMenuOpen) {
+            focusManager.clearFocus()
+        }
+    }
 
     if (isSearchFocused) {
         BackHandler {
@@ -472,6 +601,7 @@ private fun ResultsSearchLayout(
                 onSubmit = onSubmit,
                 onSelectTarget = onSelectTarget,
                 onFocusChanged = { isSearchFocused = it },
+                onEngineMenuExpandedChange = { isEngineMenuOpen = it },
                 compact = true
             )
 
@@ -582,7 +712,12 @@ private fun ResultsSearchLayout(
                 item { Spacer(modifier = Modifier.navigationBarsPadding()) }
             }
 
-            if (showHistoryDropdown) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showHistoryDropdown,
+                enter = fadeIn(tween(180, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(130, easing = FastOutLinearInEasing)),
+                modifier = Modifier.fillMaxSize()
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -598,6 +733,7 @@ private fun ResultsSearchLayout(
                 ) {
                     HistoryDropdownList(
                         items = filteredHistory,
+                        enabled = showHistoryDropdown,
                         onSelect = onHistoryClick,
                         onRemove = onRemoveHistory
                     )
@@ -610,15 +746,17 @@ private fun ResultsSearchLayout(
 @Composable
 private fun HistoryDropdownList(
     items: List<String>,
+    enabled: Boolean = true,
     onSelect: (String) -> Unit,
     onRemove: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     AdaptiveSurface(
         shape = RoundedCornerShape(18.dp),
-        blurRadius = 14.dp,
-        refractionHeight = 10.dp,
-        refractionAmount = 20.dp,
+        blurRadius = 12.dp,
+        refractionHeight = 6.dp,
+        refractionAmount = 12.dp,
+        depthEffect = false,
         nativeElevation = 2.dp,
         modifier = modifier
             .fillMaxWidth()
@@ -633,7 +771,7 @@ private fun HistoryDropdownList(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onSelect(query) }
+                        .clickable(enabled = enabled) { onSelect(query) }
                         .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -654,6 +792,7 @@ private fun HistoryDropdownList(
                     )
                     IconButton(
                         onClick = { onRemove(query) },
+                        enabled = enabled,
                         modifier = Modifier.size(30.dp)
                     ) {
                         Icon(
@@ -688,10 +827,15 @@ private fun SearchInputBar(
     onSubmit: () -> Unit,
     onSelectTarget: (SearchTarget) -> Unit,
     onFocusChanged: (Boolean) -> Unit,
+    onEngineMenuExpandedChange: (Boolean) -> Unit = {},
     compact: Boolean,
     modifier: Modifier = Modifier
 ) {
     var showEngineMenu by remember { mutableStateOf(false) }
+    val setEngineMenu: (Boolean) -> Unit = { open ->
+        showEngineMenu = open
+        onEngineMenuExpandedChange(open)
+    }
     val haptic = LocalHapticFeedback.current
 
     AdaptiveSurface(
@@ -700,6 +844,7 @@ private fun SearchInputBar(
         blurRadius = 10.dp,
         refractionHeight = 12.dp,
         refractionAmount = 24.dp,
+        depthEffect = true,
         chromaticAberration = true,
         nativeBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
@@ -725,7 +870,7 @@ private fun SearchInputBar(
                             },
                             onLongClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                showEngineMenu = true
+                                setEngineMenu(true)
                             }
                         ),
                     contentAlignment = Alignment.Center
@@ -741,9 +886,9 @@ private fun SearchInputBar(
                     selectedTarget = selectedTarget,
                     customMcpEngines = customMcpEngines,
                     customWebEngines = customWebEngines,
-                    onDismiss = { showEngineMenu = false },
+                    onDismiss = { setEngineMenu(false) },
                     onSelect = { chosen ->
-                        showEngineMenu = false
+                        setEngineMenu(false)
                         onSelectTarget(chosen)
                     }
                 )
@@ -945,8 +1090,8 @@ private fun ResultCard(
     AdaptiveSurface(
         shape = RoundedCornerShape(16.dp),
         blurRadius = 10.dp,
-        refractionHeight = 10.dp,
-        refractionAmount = 18.dp,
+        refractionHeight = 6.dp,
+        refractionAmount = 12.dp,
         onClick = onClick,
         onLongClick = onLongClick,
         modifier = Modifier.fillMaxWidth()
@@ -1027,8 +1172,8 @@ private fun TargetErrorCard(
     AdaptiveSurface(
         shape = RoundedCornerShape(16.dp),
         blurRadius = 10.dp,
-        refractionHeight = 10.dp,
-        refractionAmount = 18.dp,
+        refractionHeight = 6.dp,
+        refractionAmount = 12.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(

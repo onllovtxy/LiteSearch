@@ -802,8 +802,8 @@ private fun SettingsGroupCard(
     AdaptiveSurface(
         shape = RoundedCornerShape(18.dp),
         blurRadius = 12.dp,
-        refractionHeight = 10.dp,
-        refractionAmount = 18.dp,
+        refractionHeight = 6.dp,
+        refractionAmount = 12.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
