@@ -142,7 +142,26 @@ data class AppStrings(
     val delete: String,
     val baidu: String,
     val google: String,
-    val bing: String
+    val bing: String,
+    val downloads: String,
+    val addressPlaceholder: String,
+    val share: String,
+    val copyLink: String,
+    val openExternalBrowser: String,
+    val desktopSite: String,
+    val noDownloads: String,
+    val downloadStarted: String,
+    val paused: String,
+    val completed: String,
+    val downloadFailed: String,
+    val retry: String,
+    val open: String,
+    val pauseDownload: String,
+    val resumeDownload: String,
+    val deleteDownloadMessage: String,
+    val pageLoadFailed: String,
+    val installPermissionHint: String,
+    val savedToDownload: String
 )
 
 private val ZhStrings = AppStrings(
@@ -198,7 +217,26 @@ private val ZhStrings = AppStrings(
     delete = "删除",
     baidu = "百度",
     google = "谷歌",
-    bing = "必应"
+    bing = "必应",
+    downloads = "下载",
+    addressPlaceholder = "输入网址或搜索",
+    share = "分享",
+    copyLink = "复制链接",
+    openExternalBrowser = "在外部浏览器打开",
+    desktopSite = "桌面版网站",
+    noDownloads = "暂无下载",
+    downloadStarted = "已开始下载",
+    paused = "已暂停",
+    completed = "已完成",
+    downloadFailed = "下载失败",
+    retry = "重试",
+    open = "打开",
+    pauseDownload = "暂停",
+    resumeDownload = "继续",
+    deleteDownloadMessage = "将从设备中删除该文件及其下载记录。",
+    pageLoadFailed = "页面加载失败",
+    installPermissionHint = "请允许安装未知应用后重试",
+    savedToDownload = "已保存到下载"
 )
 
 private val EnStrings = AppStrings(
@@ -254,7 +292,26 @@ private val EnStrings = AppStrings(
     delete = "Delete",
     baidu = "Baidu",
     google = "Google",
-    bing = "Bing"
+    bing = "Bing",
+    downloads = "Downloads",
+    addressPlaceholder = "Search or type URL",
+    share = "Share",
+    copyLink = "Copy link",
+    openExternalBrowser = "Open in external browser",
+    desktopSite = "Desktop site",
+    noDownloads = "No downloads yet",
+    downloadStarted = "Download started",
+    paused = "Paused",
+    completed = "Completed",
+    downloadFailed = "Download failed",
+    retry = "Retry",
+    open = "Open",
+    pauseDownload = "Pause",
+    resumeDownload = "Resume",
+    deleteDownloadMessage = "This deletes the file from your device and removes its download record.",
+    pageLoadFailed = "Page failed to load",
+    installPermissionHint = "Allow installing unknown apps, then try again",
+    savedToDownload = "Saved to Downloads"
 )
 
 fun resolveAppStrings(language: AppLanguage): AppStrings {

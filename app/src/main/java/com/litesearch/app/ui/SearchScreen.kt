@@ -76,7 +76,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,6 +100,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+import com.litesearch.app.data.AppLanguage
 import com.litesearch.app.data.AppStrings
 import com.litesearch.app.data.AppUpdater
 import com.litesearch.app.data.CustomMcpEngine
@@ -146,13 +146,22 @@ fun SearchScreen(
 
     val browserUrl = state.activeBrowserUrl
     if (browserUrl != null) {
-        key(browserUrl) {
-            InAppBrowserScreen(
-                url = browserUrl,
-                onClose = viewModel::closeInAppBrowser,
-                onOpenExternal = openExternal
-            )
+        val searchUrlForQuery: (String) -> String = { query ->
+            when (val target = state.selectedTarget) {
+                is SearchTarget.BuiltInWeb -> target.engine.buildSearchUrl(query)
+                is SearchTarget.CustomWeb -> state.customWebEngines
+                    .firstOrNull { it.id == target.id }
+                    ?.buildSearchUrl(query)
+                    ?: defaultBrowserSearchEngine(state.language).buildSearchUrl(query)
+                else -> defaultBrowserSearchEngine(state.language).buildSearchUrl(query)
+            }
         }
+        InAppBrowserScreen(
+            url = browserUrl,
+            searchUrlForQuery = searchUrlForQuery,
+            onClose = viewModel::closeInAppBrowser,
+            onOpenExternal = openExternal
+        )
         return
     }
 
@@ -1030,6 +1039,17 @@ private fun EnginePickerMenu(
             )
         }
     }
+}
+
+private fun defaultBrowserSearchEngine(language: AppLanguage): WebSearchEngine {
+    val isZh = when (language) {
+        AppLanguage.ZH -> true
+        AppLanguage.EN -> false
+        AppLanguage.SYSTEM -> java.util.Locale.getDefault().language
+            .lowercase(java.util.Locale.ROOT)
+            .startsWith("zh")
+    }
+    return if (isZh) WebSearchEngine.BAIDU else WebSearchEngine.GOOGLE
 }
 
 private fun localizedTargetLabel(state: SearchUiState, target: SearchTarget, s: AppStrings): String = when (target) {

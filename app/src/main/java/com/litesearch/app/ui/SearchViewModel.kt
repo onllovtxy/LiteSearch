@@ -20,6 +20,7 @@ import com.litesearch.app.data.SearchResult
 import com.litesearch.app.data.SearchTarget
 import com.litesearch.app.data.SettingsStore
 import com.litesearch.app.data.UiStylePreset
+import com.litesearch.app.download.DownloadStore
 import java.io.File
 import com.litesearch.app.mcp.McpException
 import com.litesearch.app.mcp.McpHttpClient
@@ -124,6 +125,9 @@ data class SearchUiState(
 class SearchViewModel(application: Application) : AndroidViewModel(application) {
 
     private val store = SettingsStore(application)
+    init {
+        DownloadStore.init(application)
+    }
     private var activeSearchJob: Job? = null
     private var updateJob: Job? = null
     private val singleSourceJobs = mutableMapOf<String, Job>()
